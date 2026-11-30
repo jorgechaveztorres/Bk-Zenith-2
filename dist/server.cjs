@@ -129,13 +129,13 @@ var ConsoleEmail = class {
 };
 var SmtpEmail = class {
   constructor() {
-    this.transportPromise = null;
+    this.transport_ = null;
     const from = process.env.EMAIL_FROM;
     if (!from) throw new Error("Configura EMAIL_FROM (remitente) para enviar correos.");
     this.from = from;
   }
-  async transport() {
-    if (!this.transportPromise) {
+  transport() {
+    if (!this.transport_) {
       const host = process.env.SMTP_HOST;
       const port = Number(process.env.SMTP_PORT || 587);
       const user = process.env.SMTP_USER;
@@ -143,15 +143,13 @@ var SmtpEmail = class {
       if (!host || !user || !pass) {
         throw new Error("Configura SMTP_HOST, SMTP_USER y SMTP_PASS para enviar correos.");
       }
-      this.transportPromise = import("nodemailer").then((mod) => {
-        const nodemailer = typeof mod.createTransport === "function" ? mod : mod.default;
-        return nodemailer.createTransport({ host, port, secure: port === 465, auth: { user, pass } });
-      });
+      const nodemailer = require("nodemailer");
+      this.transport_ = nodemailer.createTransport({ host, port, secure: port === 465, auth: { user, pass } });
     }
-    return this.transportPromise;
+    return this.transport_;
   }
   async send(to, subject, text) {
-    const transport = await this.transport();
+    const transport = this.transport();
     try {
       await transport.sendMail({ from: this.from, to, subject, text });
     } catch (err) {
