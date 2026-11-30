@@ -143,9 +143,10 @@ var SmtpEmail = class {
       if (!host || !user || !pass) {
         throw new Error("Configura SMTP_HOST, SMTP_USER y SMTP_PASS para enviar correos.");
       }
-      this.transportPromise = import("nodemailer").then(
-        ({ default: nodemailer }) => nodemailer.createTransport({ host, port, secure: port === 465, auth: { user, pass } })
-      );
+      this.transportPromise = import("nodemailer").then((mod) => {
+        const nodemailer = typeof mod.createTransport === "function" ? mod : mod.default;
+        return nodemailer.createTransport({ host, port, secure: port === 465, auth: { user, pass } });
+      });
     }
     return this.transportPromise;
   }
