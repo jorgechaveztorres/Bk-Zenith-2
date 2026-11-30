@@ -35,9 +35,11 @@ class SmtpEmail implements EmailSender {
         throw new Error('Configura SMTP_HOST, SMTP_USER y SMTP_PASS para enviar correos.');
       }
       // Import dinámico: así EMAIL_PROVIDER=console (pruebas y desarrollo) nunca necesita el paquete configurado.
-      this.transportPromise = import('nodemailer').then(({ default: nodemailer }) =>
-        nodemailer.createTransport({ host, port, secure: port === 465, auth: { user, pass } })
-      );
+      // nodemailer es CJS: según el entorno, import() devuelve el módulo directo o envuelto en .default.
+      this.transportPromise = import('nodemailer').then((mod: any) => {
+        const nodemailer = typeof mod.createTransport === 'function' ? mod : mod.default;
+        return nodemailer.createTransport({ host, port, secure: port === 465, auth: { user, pass } });
+      });
     }
     return this.transportPromise;
   }
