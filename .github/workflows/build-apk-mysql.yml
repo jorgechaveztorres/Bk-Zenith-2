@@ -24,7 +24,7 @@ on:
         type: string
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: apk-${{ github.ref }}
@@ -86,3 +86,18 @@ jobs:
           path: ${{ steps.apk.outputs.file }}
           if-no-files-found: error
           retention-days: 14
+
+      # Publica el APK en una rama aparte (solo el .apk) para poder descargarlo
+      # por git cuando el almacenamiento de artifacts de Actions no es accesible.
+      - name: Publicar APK en rama de descarga
+        run: |
+          git config user.name "zenith-ci"
+          git config user.email "ci@zenith.local"
+          cp "${{ steps.apk.outputs.file }}" /tmp/zenith.apk
+          git checkout --orphan zenith/apk-deploy
+          git reset --hard
+          git clean -fd
+          cp /tmp/zenith.apk ./zenith.apk
+          git add zenith.apk
+          git commit -m "apk: ${{ steps.apk.outputs.file }}"
+          git push origin HEAD:zenith/apk-deploy --force
