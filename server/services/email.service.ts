@@ -16,7 +16,7 @@ class ConsoleEmail implements EmailSender {
 }
 
 class SmtpEmail implements EmailSender {
-  private transportPromise: Promise<import('nodemailer').Transporter> | null = null;
+  private transport_: import('nodemailer').Transporter | null = null;
   private readonly from: string;
 
   constructor() {
@@ -25,8 +25,8 @@ class SmtpEmail implements EmailSender {
     this.from = from;
   }
 
-  private async transport(): Promise<import('nodemailer').Transporter> {
-    if (!this.transportPromise) {
+  private transport(): import('nodemailer').Transporter {
+    if (!this.transport_) {
       const host = process.env.SMTP_HOST;
       const port = Number(process.env.SMTP_PORT || 587);
       const user = process.env.SMTP_USER;
@@ -34,18 +34,17 @@ class SmtpEmail implements EmailSender {
       if (!host || !user || !pass) {
         throw new Error('Configura SMTP_HOST, SMTP_USER y SMTP_PASS para enviar correos.');
       }
-      // Import dinámico: así EMAIL_PROVIDER=console (pruebas y desarrollo) nunca necesita el paquete configurado.
-      // nodemailer es CJS: según el entorno, import() devuelve el módulo directo o envuelto en .default.
-      this.transportPromise = import('nodemailer').then((mod: any) => {
-        const nodemailer = typeof mod.createTransport === 'function' ? mod : mod.default;
-        return nodemailer.createTransport({ host, port, secure: port === 465, auth: { user, pass } });
-      });
+      // require() en vez de import(): el bundle es CJS y el import() dinámico se comporta
+      // distinto bajo el lanzador de Node de cPanel (lsnode) según el entorno.
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const nodemailer = require('nodemailer');
+      this.transport_ = nodemailer.createTransport({ host, port, secure: port === 465, auth: { user, pass } });
     }
-    return this.transportPromise;
+    return this.transport_;
   }
 
   async send(to: string, subject: string, text: string) {
-    const transport = await this.transport();
+    const transport = this.transport();
     try {
       await transport.sendMail({ from: this.from, to, subject, text });
     } catch (err) {
