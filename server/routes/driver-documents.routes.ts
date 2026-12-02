@@ -95,4 +95,59 @@ router.get('/documents/:driverId/:kind', async (req: Request, res: Response) => 
   }
 });
 
+// --- FASE 2A: checklist documental TAXI (tabla aparte, no toca el flujo MOTO de arriba) ---
+const TAXI_FIELDS = ['dniPhoto', 'soatPhoto', 'technicalReviewPhoto', 'tucPhoto', 'vehicleFrontPhoto', 'vehicleSidePhoto', 'vehiclePlatePhoto', 'facePhoto'] as const;
+const taxiUpload = multer({
+  storage: multer.diskStorage({
+    destination: (req, _file, cb) => {
+      const dir = path.join(UPLOAD_ROOT, uid(req), 'taxi');
+      fs.mkdirSync(dir, { recursive: true });
+      cb(null, dir);
+    },
+    filename: (_req, file, cb) => {
+      const ext = EXT_BY_MIME[file.mimetype] || 'bin';
+      cb(null, `${file.fieldname}_${crypto.randomBytes(4).toString('hex')}.${ext}`);
+    },
+  }),
+  limits: { fileSize: 5 * 1024 * 1024, files: TAXI_FIELDS.length },
+  fileFilter: (_req, file, cb) => {
+    if (!ALLOWED_MIME.has(file.mimetype)) return cb(new Error('Solo se aceptan fotos JPG, PNG o WEBP.'));
+    cb(null, true);
+  },
+});
+
+router.get('/taxi-checklist', requireAppRole(['driver']), handle(async (req) => ({
+  checklist: await DriverDocumentsService.getTaxiChecklist(uid(req)),
+})));
+
+router.post(
+  '/taxi-checklist',
+  requireAppRole(['driver']),
+  (req, res, next) => taxiUpload.fields(TAXI_FIELDS.map((name) => ({ name, maxCount: 1 })))(req, res, (err) => {
+    if (err) return res.status(400).json({ success: false, message: err.message || 'No se pudo subir una foto.' });
+    next();
+  }),
+  handle(async (req) => {
+    const files = (req as Request & { files?: Record<string, Express.Multer.File[]> }).files || {};
+    const driverId = uid(req);
+    const p = (field: (typeof TAXI_FIELDS)[number]) => {
+      const f = files[field]?.[0];
+      return f ? `${driverId}/taxi/${f.filename}` : null;
+    };
+    return {
+      checklist: await DriverDocumentsService.submitTaxiChecklist(driverId, {
+        ...req.body,
+        dniPhotoPath: p('dniPhoto'),
+        soatPhotoPath: p('soatPhoto'),
+        technicalReviewPhotoPath: p('technicalReviewPhoto'),
+        tucPhotoPath: p('tucPhoto'),
+        vehicleFrontPhotoPath: p('vehicleFrontPhoto'),
+        vehicleSidePhotoPath: p('vehicleSidePhoto'),
+        vehiclePlatePhotoPath: p('vehiclePlatePhoto'),
+        facePhotoPath: p('facePhoto'),
+      }),
+    };
+  })
+);
+
 export default router;

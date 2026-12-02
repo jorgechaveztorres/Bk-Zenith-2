@@ -6,6 +6,7 @@ import type { RowDataPacket } from 'mysql2/promise';
 import { getPool, withTransaction } from '../config/mysql';
 import { DispatchService } from './dispatch.service';
 import { WalletService } from './wallet.service';
+import { TrackingService } from './tracking.service';
 import { HttpError } from './http-error';
 import { notify, PendingNotice } from '../realtime/bus';
 
@@ -78,6 +79,8 @@ export class DriverService {
         await conn.execute('UPDATE rides SET driver_lat = ?, driver_lng = ? WHERE id = ? AND driver_id = ?', [lat, lng, rideId, driverId]);
         const [pr] = await conn.query<RowDataPacket[]>('SELECT passenger_id FROM rides WHERE id = ?', [rideId]);
         if (pr[0]) notices.push({ userId: String(pr[0].passenger_id), event: { type: 'ride.location', rideId, lat, lng, heading } });
+        // Alerta (nunca sanción) si se aleja demasiado de la ruta esperada mientras va en camino.
+        await TrackingService.checkRouteDeviation(conn, rideId, driverId, lat, lng);
       }
       return { status };
     });

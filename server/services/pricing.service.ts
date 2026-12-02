@@ -1,6 +1,11 @@
 import crypto from 'crypto';
 import { getRouteProvider } from './routes.service';
 import { resolveGeoMarketZone } from './geo.service';
+import { getNumberSetting } from './settings.service';
+
+/** A qué flota/tarifa corresponde la cotización. No confundir con OrderType (ride.service.ts):
+ *  FOOD y DELIVERY comparten motorizado (MOTO_DELIVERY); TAXI usa auto y tarifa propia. */
+export type ServiceType = 'MOTO_DELIVERY' | 'TAXI';
 
 // ============================================================================
 // ZÉNITH — SERVER-SIDE DPE V2 PRICING ENGINE
@@ -33,6 +38,8 @@ export interface ServerQuoteParams {
   durationMin?: number;
   pendingOrders?: number;
   availableDrivers?: number;
+  /** Omitir = MOTO_DELIVERY (comportamiento actual, sin cambios). */
+  serviceType?: ServiceType;
 }
 
 export interface ServerQuoteResult {
@@ -54,7 +61,8 @@ export interface ServerQuoteResult {
   multiplier: number; // Multiplicador dinámico (1.00x a 1.30x)
   totalFare: number; // Precio final en Soles
   currency: 'PEN';
-  pricingVersion: 'DPE_V2';
+  pricingVersion: 'DPE_V2' | 'TAXI_V1';
+  serviceType: ServiceType;
   expiresAt: string; // ISO 8601
   pricingSeal: string; // HMAC SHA-256
   marketZone: MarketZone;
@@ -141,6 +149,25 @@ export function calculateNormalFare(distanceKm: number): number {
   const extraKm = d - 20;
   const extraFare = extraKm * 1.50;
   return Number((27 + extraFare).toFixed(2));
+}
+
+/**
+ * Tarifa TAXI (autos convencionales): banderazo + soles/km + soles/min, con piso y techo.
+ * Totalmente separada de calculateNormalFare() (moto): NO se toca esa tabla.
+ * Parámetros ajustables desde app_settings sin recompilar (ver migración 018_taxi_module.sql):
+ * taxi_fare_base, taxi_price_km, taxi_price_min, taxi_min, taxi_max.
+ */
+export async function calculateTaxiFare(distanceKm: number, durationMin: number): Promise<number> {
+  const base = await getNumberSetting('taxi_fare_base', 4.00);
+  const perKm = await getNumberSetting('taxi_price_km', 1.30);
+  const perMin = await getNumberSetting('taxi_price_min', 0.20);
+  const min = await getNumberSetting('taxi_min', 6.00);
+  const max = await getNumberSetting('taxi_max', 120.00);
+
+  const d = Math.max(0, distanceKm);
+  const m = Math.max(0, durationMin);
+  const raw = base + d * perKm + m * perMin;
+  return Number(Math.min(max, Math.max(min, raw)).toFixed(2));
 }
 
 /**
@@ -233,6 +260,7 @@ export function getPricingSecret(): string {
 export function generateQuoteSignature(payload: {
   quoteId: string;
   pricingVersion: string;
+  serviceType?: string;
   totalFare: number;
   normalFare: number;
   multiplier: number;
@@ -252,6 +280,9 @@ export function generateQuoteSignature(payload: {
   const originAddr = (payload.originAddress || payload.origin?.address || '').trim();
   const destAddr = (payload.destAddress || payload.destination?.address || '').trim();
   const currency = (payload.currency || 'PEN').trim().toUpperCase();
+  // Si no viene (cotizaciones previas a este cambio), se asume MOTO_DELIVERY: el motor
+  // actual (DELIVERY/FOOD) sigue firmando/verificando exactamente igual que antes.
+  const serviceType = (payload.serviceType || 'MOTO_DELIVERY').trim().toUpperCase();
 
   const oLat = payload.originLat ?? payload.origin?.lat;
   const oLng = payload.originLng ?? payload.origin?.lng;
@@ -269,6 +300,7 @@ export function generateQuoteSignature(payload: {
   const canonicalData = [
     payload.quoteId,
     payload.pricingVersion,
+    serviceType,
     payload.totalFare.toFixed(2),
     payload.normalFare.toFixed(2),
     payload.multiplier.toFixed(2),
@@ -290,6 +322,7 @@ export function generateQuoteSignature(payload: {
 export function verifyQuoteSignature(quote: {
   quoteId: string;
   pricingVersion: string;
+  serviceType?: string;
   totalFare: number;
   normalFare: number;
   multiplier: number;
@@ -313,8 +346,10 @@ export function verifyQuoteSignature(quote: {
     return { valid: false, reason: 'Cotización expirada' };
   }
 
-  // 2. Versión de Pricing
-  if (quote.pricingVersion !== 'DPE_V2') {
+  // 2. Versión de Pricing (DPE_V2 = moto/DELIVERY-FOOD, TAXI_V1 = auto/TAXI)
+  const serviceType = (quote.serviceType || 'MOTO_DELIVERY').trim().toUpperCase();
+  const expectedVersion = serviceType === 'TAXI' ? 'TAXI_V1' : 'DPE_V2';
+  if (quote.pricingVersion !== expectedVersion) {
     return { valid: false, reason: 'Versión de pricing inválida' };
   }
 
@@ -364,8 +399,11 @@ export async function calculateServerQuote(params: ServerQuoteParams): Promise<S
   // 2. Zona de mercado
   const marketZone = resolveMarketZone(params.originLat, params.originLng, params.originAddress);
 
-  // 3. Tarifa Normal (Soles) según tabla DPE V2
-  const normalFare = calculateNormalFare(distance);
+  // 3. Tarifa Normal (Soles): DPE V2 (moto) o tarifa TAXI (auto), según serviceType.
+  // calculateNormalFare() NO se toca: solo se decide cuál de las dos funciones usar.
+  const serviceType: ServiceType = params.serviceType === 'TAXI' ? 'TAXI' : 'MOTO_DELIVERY';
+  const pricingVersion = serviceType === 'TAXI' ? 'TAXI_V1' : 'DPE_V2';
+  const normalFare = serviceType === 'TAXI' ? await calculateTaxiFare(distance, duration) : calculateNormalFare(distance);
 
   // 4. Multiplicador Dinámico
   const pendingOrders = params.pendingOrders !== undefined ? params.pendingOrders : 1;
@@ -383,7 +421,8 @@ export async function calculateServerQuote(params: ServerQuoteParams): Promise<S
   // 7. Sello criptográfico HMAC SHA-256
   const pricingSeal = generateQuoteSignature({
     quoteId,
-    pricingVersion: 'DPE_V2',
+    pricingVersion,
+    serviceType,
     totalFare,
     normalFare,
     multiplier: dynamicEval.multiplier,
@@ -421,7 +460,8 @@ export async function calculateServerQuote(params: ServerQuoteParams): Promise<S
     multiplier: dynamicEval.multiplier,
     totalFare,
     currency: 'PEN',
-    pricingVersion: 'DPE_V2',
+    pricingVersion,
+    serviceType,
     expiresAt,
     pricingSeal,
     marketZone,

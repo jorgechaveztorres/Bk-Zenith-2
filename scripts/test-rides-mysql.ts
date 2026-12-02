@@ -6,14 +6,16 @@
  */
 import type { AddressInfo } from 'net';
 import { createApp } from '../server/app';
-import { setSmsSender } from '../server/services/sms.service';
+import { setEmailSender } from '../server/services/email.service';
 import { setRouteProvider, MockRouteProvider } from '../server/services/routes.service';
 import { getPool, closePool } from '../server/config/mysql';
 import { DispatchService } from '../server/services/dispatch.service';
 import { clearSettingsCache } from '../server/services/settings.service';
 
+// El registro actual es por correo (migración de auth por email); el script seguía
+// con el flujo viejo por SMS/teléfono. Se adapta solo el envío de pruebas, no el servicio.
 const inbox = new Map<string, string>();
-setSmsSender({ async send(phone: string, text: string) { const m = text.match(/(\d{6})/); if (m) inbox.set(phone, m[1]); } });
+setEmailSender({ async send(to: string, _subject: string, text: string) { const m = text.match(/(\d{6})/); if (m) inbox.set(to, m[1]); } });
 setRouteProvider(new MockRouteProvider({ distanceKm: 3.2, durationMinutes: 9 }));
 
 let passed = 0;
@@ -25,6 +27,7 @@ const check = (name: string, cond: boolean, extra?: unknown) => {
 
 type J = Record<string, any>; // respuesta JSON libre de la API (solo en pruebas)
 const PHONES = ['+51900000001', '+51900000002', '+51900000003', '+51900000004'];
+const EMAILS = ['prueba.cliente@zenith.test', 'prueba.moto1@zenith.test', 'prueba.moto2@zenith.test', 'prueba.moto3@zenith.test'];
 
 // Plaza de Armas de Trujillo y alrededores
 const PLAZA = { lat: -8.1116, lng: -79.0288 };
@@ -35,7 +38,8 @@ const DEST = { lat: -8.0950, lng: -79.0400 };
 const cleanup = async () => {
   const pool = getPool();
   const [u] = await pool.query<import('mysql2').RowDataPacket[]>(
-    `SELECT id FROM users WHERE phone IN (${PHONES.map(() => '?').join(',')})`, PHONES
+    `SELECT id FROM users WHERE phone IN (${PHONES.map(() => '?').join(',')}) OR email IN (${EMAILS.map(() => '?').join(',')})`,
+    [...PHONES, ...EMAILS]
   );
   const ids = u.map((r) => r.id as string);
   if (ids.length) {
@@ -44,7 +48,7 @@ const cleanup = async () => {
     const rIds = rides.map((r) => r.id as string);
     if (rIds.length) {
       const rp = rIds.map(() => '?').join(',');
-      for (const t of ['assignments', 'dispatch_logs', 'operational_events']) await pool.query(`DELETE FROM ${t} WHERE ride_id IN (${rp})`, rIds);
+      for (const t of ['assignments', 'dispatch_logs', 'operational_events', 'wallet_movements']) await pool.query(`DELETE FROM ${t} WHERE ride_id IN (${rp})`, rIds);
       await pool.query(`DELETE FROM idempotency_keys WHERE resource_id IN (${rp})`, rIds);
       await pool.query(`DELETE FROM rides WHERE id IN (${rp})`, rIds);
     }
@@ -54,7 +58,7 @@ const cleanup = async () => {
     await pool.query(`DELETE FROM wallets WHERE driver_id IN (${ph})`, ids);
     await pool.query(`DELETE FROM users WHERE id IN (${ph})`, ids);
   }
-  await pool.query(`DELETE FROM otp_codes WHERE phone IN (${PHONES.map(() => '?').join(',')})`, PHONES);
+  await pool.query(`DELETE FROM otp_codes WHERE phone IN (${EMAILS.map(() => '?').join(',')})`, EMAILS);
 };
 
 const main = async () => {
@@ -70,9 +74,9 @@ const main = async () => {
     });
     return { status: r.status, json: (await r.json()) as J };
   };
-  const register = async (phone: string, name: string, role: 'CLIENTE' | 'MOTORIZADO') => {
-    await call('POST', '/auth/register/start', undefined, { phone });
-    const r = await call('POST', '/auth/register/verify', undefined, { phone, code: inbox.get(phone), password: 'clave123', fullName: name, role });
+  const register = async (email: string, phone: string, name: string, role: 'CLIENTE' | 'MOTORIZADO') => {
+    await call('POST', '/auth/register/start', undefined, { email });
+    const r = await call('POST', '/auth/register/verify', undefined, { email, phone, code: inbox.get(email), password: 'clave123', fullName: name, role });
     return { token: String(r.json.accessToken), id: String(r.json.user?.id) };
   };
   const quote = async (token: string) => (await call('POST', '/pricing/quote', token, {
@@ -82,11 +86,11 @@ const main = async () => {
   const pool = getPool();
 
   try {
-    const cli = await register(PHONES[0], 'Cliente Prueba', 'CLIENTE');
-    const d1 = await register(PHONES[1], 'Moto Cerca', 'MOTORIZADO');
-    const d2 = await register(PHONES[2], 'Moto Lejos', 'MOTORIZADO');
-    const d3 = await register(PHONES[3], 'Moto Sin Aprobar', 'MOTORIZADO');
-    await pool.query(`UPDATE driver_profiles SET status = 'APPROVED' WHERE user_id IN (?, ?)`, [d1.id, d2.id]);
+    const cli = await register(EMAILS[0], PHONES[0], 'Cliente Prueba', 'CLIENTE');
+    const d1 = await register(EMAILS[1], PHONES[1], 'Moto Cerca', 'MOTORIZADO');
+    const d2 = await register(EMAILS[2], PHONES[2], 'Moto Lejos', 'MOTORIZADO');
+    const d3 = await register(EMAILS[3], PHONES[3], 'Moto Sin Aprobar', 'MOTORIZADO');
+    await pool.query(`UPDATE driver_profiles SET status = 'APPROVED', vehicle_category = 'MOTO' WHERE user_id IN (?, ?)`, [d1.id, d2.id]);
 
     console.log('Motorizados en línea');
     let r = await call('POST', '/rides/driver/presence', d3.token, { ...NEAR, online: true });
@@ -162,7 +166,19 @@ const main = async () => {
     r = await call('POST', `/rides/${rideA}/cancel`, cli.token, {});
     check('ya en camino no se puede cancelar desde la app', r.status === 400, r.json);
     r = await call('POST', `/rides/${rideA}/status`, d2.token, { status: 'COMPLETED' });
-    check('entregado', r.json.ride?.status === 'COMPLETED' && !!r.json.ride?.completedAt, r.json);
+    check('ya no se puede completar sin el código de entrega', r.status === 400, r.json);
+
+    console.log('PIN de entrega (distinto del de recojo)');
+    r = await call('GET', `/rides/${rideA}`, cli.token);
+    const deliveryOtpA = String(r.json.ride?.deliveryOtpCode || '');
+    check('el cliente ve su código de entrega, distinto del de recojo', /^\d{4}$/.test(deliveryOtpA) && deliveryOtpA !== otpA, r.json.ride);
+    r = await call('GET', `/rides/${rideA}`, d2.token);
+    check('el motorizado NO puede ver el código de entrega', r.json.ride?.deliveryOtpCode === undefined, r.json);
+    const wrongDelivery = deliveryOtpA === '1111' ? '2222' : '1111';
+    r = await call('POST', `/rides/${rideA}/verify-delivery-otp`, d2.token, { code: wrongDelivery });
+    check('código de entrega equivocado: avisa intentos restantes', r.status === 400 && /2 intentos/.test(String(r.json.message)), r.json);
+    r = await call('POST', `/rides/${rideA}/verify-delivery-otp`, d2.token, { code: deliveryOtpA });
+    check('código de entrega correcto: pedido entregado', r.json.ride?.status === 'COMPLETED' && !!r.json.ride?.completedAt, r.json);
     const [dp] = await pool.query<import('mysql2').RowDataPacket[]>('SELECT status FROM drivers_online WHERE driver_id = ?', [d2.id]);
     check('el motorizado vuelve a quedar disponible', dp[0]?.status === 'AVAILABLE', dp[0]);
 

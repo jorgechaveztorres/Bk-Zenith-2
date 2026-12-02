@@ -46,20 +46,38 @@ export class DispatchService {
   /** Intenta ofrecer el pedido al siguiente motorizado. Seguro de llamar varias veces. */
   static async runDispatchCycle(rideId: string): Promise<DispatchCycleResult> {
     const offerSeconds = await getNumberSetting('offer_timeout_seconds', 15);
-    const maxKm = await getNumberSetting('dispatch_max_km', 6);
+    const maxKmDelivery = await getNumberSetting('dispatch_max_km', 6);
+    const maxKmTaxi = await getNumberSetting('dispatch_max_km_taxi', 8);
     const freshSeconds = await getNumberSetting('driver_fresh_seconds', 120);
 
     const notices: PendingNotice[] = [];
     const result = await withTransaction(async (conn): Promise<DispatchCycleResult> => {
       notices.length = 0; // si la transacción se reintenta, no duplicar avisos
       const [rides] = await conn.query<RowDataPacket[]>(
-        `SELECT id, status, passenger_id, origin_lat, origin_lng, search_expires_at <= NOW(3) AS search_over
+        `SELECT id, status, passenger_id, origin_lat, origin_lng, order_type, search_expires_at <= NOW(3) AS search_over
          FROM rides WHERE id = ? FOR UPDATE`,
         [rideId]
       );
       const ride = rides[0];
       if (!ride || ride.status !== 'SEARCHING_DRIVER') {
         return { dispatched: false, rideId, status: 'NOT_SEARCHING' };
+      }
+
+      // Flota exigida según el tipo de pedido: TAXI solo a conductores de AUTO,
+      // DELIVERY/FOOD solo a motorizados (MOTO). Nunca se cruzan.
+      const requiredVehicle: 'MOTO' | 'AUTO' = ride.order_type === 'TAXI' ? 'AUTO' : 'MOTO';
+      const maxKm = requiredVehicle === 'AUTO' ? maxKmTaxi : maxKmDelivery;
+
+      // TAXI: si a un conductor AUTO ya aprobado se le venció el SOAT o la revisión
+      // técnica, queda SUSPENDED automáticamente (no entra a despacho). No afecta MOTO.
+      if (requiredVehicle === 'AUTO') {
+        await conn.execute(
+          `UPDATE driver_profiles p JOIN driver_taxi_checklist c ON c.user_id = p.user_id
+           SET p.status = 'SUSPENDED', p.rejection_reason = 'Documento TAXI vencido (SOAT o revisión técnica).'
+           WHERE p.vehicle_category = 'AUTO' AND p.status = 'APPROVED'
+             AND ((c.soat_expiry IS NOT NULL AND c.soat_expiry < CURDATE())
+               OR (c.technical_review_expiry IS NOT NULL AND c.technical_review_expiry < CURDATE()))`
+        );
       }
 
       // Vencer la oferta abierta si ya pasó su tiempo; si sigue vigente, no hacer nada.
@@ -92,6 +110,18 @@ export class DispatchService {
       const lng = Number(ride.origin_lng);
       const dLat = maxKm / KM_PER_DEG_LAT;
       const dLng = maxKm / (KM_PER_DEG_LAT * Math.max(0.1, Math.cos((lat * Math.PI) / 180)));
+      // TAXI exige además el checklist documental completo y vigente (migración 020);
+      // DELIVERY/MOTO no se toca: su consulta queda exactamente igual que antes.
+      const taxiChecklistJoin = requiredVehicle === 'AUTO'
+        ? `JOIN driver_taxi_checklist c ON c.user_id = p.user_id
+             AND c.dni_number IS NOT NULL AND c.dni_photo_path IS NOT NULL
+             AND c.license_category IN ('A-IIA','A-IIB','A-IIIA','A-IIIB','A-IIIC')
+             AND c.soat_expiry IS NOT NULL AND c.soat_expiry >= CURDATE() AND c.soat_photo_path IS NOT NULL
+             AND c.technical_review_expiry IS NOT NULL AND c.technical_review_expiry >= CURDATE() AND c.technical_review_photo_path IS NOT NULL
+             AND c.tuc_number IS NOT NULL AND c.tuc_photo_path IS NOT NULL
+             AND c.vehicle_front_photo_path IS NOT NULL AND c.vehicle_side_photo_path IS NOT NULL
+             AND c.vehicle_plate_photo_path IS NOT NULL AND c.face_photo_path IS NOT NULL`
+        : '';
       const [cands] = await conn.query<RowDataPacket[]>(
         `SELECT d.driver_id, u.full_name,
                 6371 * 2 * ASIN(SQRT(POW(SIN(RADIANS(d.lat - ?) / 2), 2) +
@@ -100,6 +130,8 @@ export class DispatchService {
          JOIN users u ON u.id = d.driver_id AND u.is_blocked = 0
          JOIN driver_profiles p ON p.user_id = d.driver_id AND p.status = 'APPROVED'
               AND (p.suspended_until IS NULL OR p.suspended_until < NOW(3))
+              AND p.vehicle_category = ?
+         ${taxiChecklistJoin}
          WHERE d.status = 'AVAILABLE'
            AND d.last_active > NOW(3) - INTERVAL ? SECOND
            AND d.lat BETWEEN ? AND ? AND d.lng BETWEEN ? AND ?
@@ -109,7 +141,7 @@ export class DispatchService {
          HAVING km <= ?
          ORDER BY km ASC
          LIMIT 1`,
-        [lat, lat, lng, freshSeconds, lat - dLat, lat + dLat, lng - dLng, lng + dLng, rideId, maxKm]
+        [lat, lat, lng, requiredVehicle, freshSeconds, lat - dLat, lat + dLat, lng - dLng, lng + dLng, rideId, maxKm]
       );
       const best = cands[0];
       if (!best) {

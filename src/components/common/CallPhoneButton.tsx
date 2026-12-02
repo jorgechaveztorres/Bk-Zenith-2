@@ -4,6 +4,13 @@
 // File   : CallPhoneButton.tsx
 // Description: Botón oficial de llamada directa telefónica nativa (tel:+51XXXXXXXXX)
 //              para la red ZÉNITH sin fallos silenciosos.
+//
+// LIMITACIÓN CONOCIDA (audit #9): no existe infraestructura de enmascaramiento de
+// números (proxy/Twilio u otro número intermedio) y este módulo no la inventa. El
+// tel: abre el número real. La vía recomendada para comunicación durante el pedido
+// es el chat en MySQL (RideChatSos.tsx / server/services/chat.service.ts); la llamada
+// directa queda como alternativa, con esta limitación documentada.
+// Este componente no está montado en ningún lado (huérfano, igual que Chat.tsx/SOSButton.tsx).
 // ============================================================================
 
 import React from 'react';

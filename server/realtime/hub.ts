@@ -15,6 +15,7 @@ import type { Duplex } from 'stream';
 import { WebSocketServer, WebSocket } from 'ws';
 import { verifyAccessToken } from '../services/auth.service';
 import { onRealtime, RealtimeEvent } from './bus';
+import { markOnline, markOffline } from './presence';
 
 interface ZenithSocket extends WebSocket {
   userId?: string;
@@ -82,6 +83,7 @@ export class RealtimeHub {
           ws.userId = claims.sub;
           if (!this.byUser.has(claims.sub)) this.byUser.set(claims.sub, new Set());
           this.byUser.get(claims.sub)?.add(ws);
+          markOnline(claims.sub);
           ws.send(JSON.stringify({ type: 'ready', userId: claims.sub }));
         } catch {
           ws.close(4001, 'auth failed');
@@ -95,6 +97,7 @@ export class RealtimeHub {
         const set = this.byUser.get(ws.userId);
         set?.delete(ws);
         if (set && set.size === 0) this.byUser.delete(ws.userId);
+        markOffline(ws.userId);
       }
     });
     ws.on('error', () => ws.terminate());

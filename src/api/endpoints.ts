@@ -7,6 +7,15 @@ import type {
   ApiSession, ApiUser, AppRole, ApiRide, ApiQuote, ApiOffer, DeliveryDetails, Place,
   ApiRestaurant, ApiMenuItem, ApiDriverApplication, DriverReviewStatus,
   ApiWallet, ApiWalletMovement, ApiTopup, TopupStatus, ApiDriverProfile, ApiRideHistoryPage,
+  ApiCancellationRequest, CancellationRequestStatus,
+  ApiChatMessage, ApiSosEvent, EmergencyType,
+  ApiWaitStatus, ApiWaitEscalation, WaitEscalationStatus,
+  ApiEvidence, EvidenceStage,
+  ApiSafetyIncident, IncidentStatus, IncidentCategory, ApiDriverRestriction,
+  ApiDestinationChange,
+  ApiDispute, ApiDisputeAppeal, DisputeCategory,
+  ApiRouteDeviationAlert,
+  ApiScheduledRide, ApiTaxiChecklist,
 } from './types';
 
 export const MIN_PASSWORD = 6;
@@ -86,9 +95,94 @@ export const RidesApi = {
   get: async (rideId: string) => (await api<{ ride: ApiRide }>('GET', `/rides/${encodeURIComponent(rideId)}`)).ride,
   cancel: async (rideId: string, reason?: string) =>
     (await api<{ ride: ApiRide }>('POST', `/rides/${encodeURIComponent(rideId)}/cancel`, { reason })).ride,
+  /** Pedido ya recogido (IN_PROGRESS): no se cancela directo, se pide revisión a soporte. */
+  requestCancellationReview: async (rideId: string, reason?: string) =>
+    (await api<{ request: ApiCancellationRequest }>('POST', `/rides/${encodeURIComponent(rideId)}/request-cancellation-review`, { reason })).request,
   /** El cliente califica al motorizado (1 a 5) tras un pedido entregado. */
   rate: async (rideId: string, rating: number, feedback?: string) =>
     (await api<{ ride: ApiRide }>('POST', `/rides/${encodeURIComponent(rideId)}/rate`, { rating, feedback })).ride,
+  /** Chat del pedido: disponible entre asignación y recojo, y hasta 30 min tras finalizar. */
+  chatMessages: (rideId: string) =>
+    api<{ messages: ApiChatMessage[]; canSend: boolean; closesAt: string | null }>('GET', `/rides/${encodeURIComponent(rideId)}/chat/messages`),
+  sendChatMessage: async (rideId: string, message: string, idempotencyKey = newIdempotencyKey()) =>
+    (await api<{ message: ApiChatMessage }>('POST', `/rides/${encodeURIComponent(rideId)}/chat/messages`, { message, idempotencyKey })).message,
+  /** Botón de emergencia: rideId es opcional (puede reportarse sin un pedido activo). */
+  reportSos: async (
+    input: { rideId?: string; emergencyType: EmergencyType; lat: number; lng: number; address?: string; comment?: string },
+    idempotencyKey = newIdempotencyKey(),
+  ) => (await api<{ event: ApiSosEvent }>('POST', '/rides/sos', { ...input, idempotencyKey })).event,
+  /** Espera de 10 min en el punto de recojo: tiempo restante, calculado por el servidor. */
+  waitStatus: (rideId: string) =>
+    api<ApiWaitStatus>('GET', `/rides/${encodeURIComponent(rideId)}/wait-status`),
+
+  /** Resumen para "ponerse al día" tras reconectar. */
+  sync: (rideId: string) =>
+    api<{ openDeviationAlert: ApiRouteDeviationAlert | null }>('GET', `/rides/${encodeURIComponent(rideId)}/sync`),
+
+  // ---- Evidencia fotográfica (Bloque A) ----
+  evidenceList: async (rideId: string) =>
+    (await api<{ evidence: ApiEvidence[] }>('GET', `/rides/${encodeURIComponent(rideId)}/evidence`)).evidence,
+  evidenceRecommended: async (rideId: string) =>
+    (await api<{ recommended: boolean }>('GET', `/rides/${encodeURIComponent(rideId)}/evidence-recommended`)).recommended,
+  uploadEvidence: async (rideId: string, stage: EvidenceStage, photo: File, lat?: number, lng?: number) => {
+    const form = new FormData();
+    form.set('stage', stage);
+    if (lat !== undefined) form.set('lat', String(lat));
+    if (lng !== undefined) form.set('lng', String(lng));
+    form.set('photo', photo);
+    return (await apiUpload<{ evidence: ApiEvidence }>(`/rides/${encodeURIComponent(rideId)}/evidence`, form)).evidence;
+  },
+  evidenceFileUrl: (evidenceId: string) => `/rides/evidence/${encodeURIComponent(evidenceId)}/file`,
+
+  // ---- Cambio de destino (Bloque C) ----
+  pendingDestinationChange: async (rideId: string) =>
+    (await api<{ request: ApiDestinationChange | null }>('GET', `/rides/${encodeURIComponent(rideId)}/destination-change`)).request,
+  requestDestinationChange: async (rideId: string, address: string, lat: number, lng: number) =>
+    (await api<{ request: ApiDestinationChange }>('POST', `/rides/${encodeURIComponent(rideId)}/destination-change`, { address, lat, lng })).request,
+  respondDestinationChange: async (requestId: string, accept: boolean) =>
+    (await api<{ request: ApiDestinationChange }>('POST', `/rides/destination-change/${encodeURIComponent(requestId)}/respond`, { accept })).request,
+
+  // ---- Disputas y apelaciones (Bloque D) ----
+  fileDispute: async (rideId: string, category: DisputeCategory, description: string, proposedAdjustment?: number) =>
+    (await api<{ dispute: ApiDispute }>('POST', `/rides/${encodeURIComponent(rideId)}/disputes`, { category, description, proposedAdjustment })).dispute,
+  myDisputes: async () => (await api<{ disputes: ApiDispute[] }>('GET', '/rides/disputes/mine')).disputes,
+  disputeAppeals: (disputeId: string) =>
+    api<{ dispute: ApiDispute; appeals: ApiDisputeAppeal[] }>('GET', `/rides/disputes/${encodeURIComponent(disputeId)}/appeals`),
+  appealDispute: async (disputeId: string, reason: string) =>
+    (await api<{ appeal: ApiDisputeAppeal }>('POST', `/rides/disputes/${encodeURIComponent(disputeId)}/appeal`, { reason })).appeal,
+
+  // ---- Denuncias de seguridad contra un motorizado (Bloque B) ----
+  fileSafetyIncident: async (driverId: string, category: IncidentCategory, description: string, rideId?: string) =>
+    (await api<{ incident: ApiSafetyIncident }>('POST', '/driver-safety/incidents', { driverId, category, description, rideId })).incident,
+};
+
+// ---------------------------------------------------------------- TAXI (autos) — Fase 2A
+export const TaxiApi = {
+  quote: async (origin: Place, destination: Place) => {
+    const r = await api<{ quote: ApiQuote }>('POST', '/taxi/quote', {
+      originLat: origin.lat, originLng: origin.lng, originAddress: origin.address,
+      destLat: destination.lat, destLng: destination.lng, destAddress: destination.address,
+    });
+    return r.quote;
+  },
+  request: async (quote: ApiQuote, paymentMethod: string, idempotencyKey = newIdempotencyKey()) => {
+    const r = await api<{ ride: ApiRide; otpCode: string }>('POST', '/taxi/request', { quote, paymentMethod, idempotencyKey });
+    return { ...r.ride, otpCode: r.otpCode };
+  },
+  /** TAXI programado: precio = máximo (nunca sube al confirmar). Mínimo 2h de anticipación. */
+  schedule: async (origin: Place, destination: Place, scheduledAt: string) =>
+    (await api<{ reservation: ApiScheduledRide }>('POST', '/taxi/schedule', {
+      originLat: origin.lat, originLng: origin.lng, originAddress: origin.address,
+      destLat: destination.lat, destLng: destination.lng, destAddress: destination.address,
+      scheduledAt,
+    })).reservation,
+  myReservations: async () => (await api<{ reservations: ApiScheduledRide[] }>('GET', '/taxi/schedule')).reservations,
+  cancelReservation: async (id: string) =>
+    (await api<{ reservation: ApiScheduledRide }>('POST', `/taxi/schedule/${encodeURIComponent(id)}/cancel`)).reservation,
+  rescheduleReservation: async (id: string, scheduledAt: string) =>
+    (await api<{ reservation: ApiScheduledRide }>('POST', `/taxi/schedule/${encodeURIComponent(id)}/reschedule`, { scheduledAt })).reservation,
+  requestNowReservation: async (id: string) =>
+    (await api<{ reservation: ApiScheduledRide }>('POST', `/taxi/schedule/${encodeURIComponent(id)}/request-now`)).reservation,
 };
 
 export const PushApi = {
@@ -169,6 +263,80 @@ export const AdminApi = {
 
   rejectTopup: async (topupId: string, reason: string) =>
     (await api<{ topup: ApiTopup }>('POST', `/topups/${encodeURIComponent(topupId)}/reject`, { reason })).topup,
+
+  /** Solicitudes de cancelación post-recojo pendientes de revisión. */
+  cancellationRequests: async (status?: CancellationRequestStatus) =>
+    (await api<{ requests: ApiCancellationRequest[] }>('GET', `/admin/cancellation-requests${status ? `?status=${status}` : ''}`)).requests,
+  resolveCancellationRequest: async (requestId: string, resolution: 'CONTINUE' | 'CANCEL' | 'OTHER', note?: string) =>
+    (await api<{ request: ApiCancellationRequest }>('POST', `/admin/cancellation-requests/${encodeURIComponent(requestId)}/resolve`, { resolution, note })).request,
+
+  /** Soporte lee el chat de un pedido (sin ser parte de él). */
+  rideChatMessages: async (rideId: string) =>
+    (await api<{ messages: ApiChatMessage[] }>('GET', `/admin/rides/${encodeURIComponent(rideId)}/chat-messages`)).messages,
+
+  /** Eventos SOS para atención de soporte. */
+  sosEvents: async (status?: 'PENDING' | 'RESOLVED') =>
+    (await api<{ events: ApiSosEvent[] }>('GET', `/admin/sos-events${status ? `?status=${status}` : ''}`)).events,
+  resolveSosEvent: async (eventId: string, note?: string) =>
+    (await api<{ event: ApiSosEvent }>('POST', `/admin/sos-events/${encodeURIComponent(eventId)}/resolve`, { note })).event,
+
+  /** Escalamientos por espera del cliente en el recojo (10 min). */
+  waitEscalations: async (status?: WaitEscalationStatus) =>
+    (await api<{ escalations: ApiWaitEscalation[] }>('GET', `/admin/wait-escalations${status ? `?status=${status}` : ''}`)).escalations,
+  resolveWaitEscalation: async (escalationId: string, note?: string) =>
+    (await api<{ escalation: ApiWaitEscalation }>('POST', `/admin/wait-escalations/${encodeURIComponent(escalationId)}/resolve`, { note })).escalation,
+
+  /** Cambios de destino escalados a soporte (alguna parte rechazó). */
+  destinationChanges: async () =>
+    (await api<{ requests: ApiDestinationChange[] }>('GET', '/admin/destination-changes')).requests,
+  resolveDestinationChange: async (requestId: string, note?: string) =>
+    (await api<{ request: ApiDestinationChange }>('POST', `/admin/destination-changes/${encodeURIComponent(requestId)}/resolve`, { note })).request,
+
+  /** Disputas / reclamaciones. */
+  disputes: async (status?: DisputeStatusFilter) =>
+    (await api<{ disputes: ApiDispute[] }>('GET', `/admin/disputes${status ? `?status=${status}` : ''}`)).disputes,
+  disputeInvestigation: async (disputeId: string) =>
+    (await api<{ investigation: Record<string, unknown> }>('GET', `/admin/disputes/${encodeURIComponent(disputeId)}/investigation`)).investigation,
+  decideDispute: async (disputeId: string, decision: string) =>
+    (await api<{ dispute: ApiDispute }>('POST', `/admin/disputes/${encodeURIComponent(disputeId)}/decide`, { decision })).dispute,
+  decideDisputeAppeal: async (appealId: string, decision: string) =>
+    (await api<{ appeal: ApiDisputeAppeal }>('POST', `/admin/disputes/appeals/${encodeURIComponent(appealId)}/decide`, { decision })).appeal,
+
+  /** Alertas de desvío de ruta. */
+  routeDeviations: async () => (await api<{ alerts: ApiRouteDeviationAlert[] }>('GET', '/admin/route-deviations')).alerts,
+  acknowledgeRouteDeviation: async (alertId: string, note?: string) =>
+    (await api<{ alert: ApiRouteDeviationAlert }>('POST', `/admin/route-deviations/${encodeURIComponent(alertId)}/acknowledge`, { note })).alert,
+
+  // ---- Seguridad del motorizado: denuncias, restricciones, suspensión, expulsión ----
+  safetyIncidents: async (status?: IncidentStatus) =>
+    (await api<{ incidents: ApiSafetyIncident[] }>('GET', `/driver-safety/admin/incidents${status ? `?status=${status}` : ''}`)).incidents,
+  driverIncidents: async (driverId: string) =>
+    (await api<{ incidents: ApiSafetyIncident[] }>('GET', `/driver-safety/admin/drivers/${encodeURIComponent(driverId)}/incidents`)).incidents,
+  driverRestrictions: async (driverId: string) =>
+    (await api<{ restrictions: ApiDriverRestriction[] }>('GET', `/driver-safety/admin/drivers/${encodeURIComponent(driverId)}/restrictions`)).restrictions,
+  decideSafetyIncident: async (incidentId: string, decision: IncidentStatus, note?: string, action?: { type: 'RESTRICTION'; hours: number } | { type: 'SUSPENSION' }) =>
+    (await api<{ incident: ApiSafetyIncident }>('POST', `/driver-safety/admin/incidents/${encodeURIComponent(incidentId)}/decide`, { decision, note, action })).incident,
+  restrictDriver: async (driverId: string, hours: number, reason: string) =>
+    (await api<{ restriction: ApiDriverRestriction }>('POST', `/driver-safety/admin/drivers/${encodeURIComponent(driverId)}/restrict`, { hours, reason })).restriction,
+  extendRestriction: async (restrictionId: string, extraHours: number, reason: string) =>
+    (await api<{ restriction: ApiDriverRestriction }>('POST', `/driver-safety/admin/restrictions/${encodeURIComponent(restrictionId)}/extend`, { extraHours, reason })).restriction,
+  liftRestriction: async (restrictionId: string) =>
+    (await api<{ restriction: ApiDriverRestriction }>('POST', `/driver-safety/admin/restrictions/${encodeURIComponent(restrictionId)}/lift`)).restriction,
+  suspendDriver: async (driverId: string, reason: string) =>
+    api<Record<string, never>>('POST', `/driver-safety/admin/drivers/${encodeURIComponent(driverId)}/suspend`, { reason }),
+  liftDriverSuspension: async (driverId: string) =>
+    api<Record<string, never>>('POST', `/driver-safety/admin/drivers/${encodeURIComponent(driverId)}/lift-suspension`),
+  expelDriver: async (driverId: string, reason: string) =>
+    api<Record<string, never>>('POST', `/driver-safety/admin/drivers/${encodeURIComponent(driverId)}/expel`, { reason }),
+};
+
+export type DisputeStatusFilter = 'OPEN' | 'DECIDED' | 'APPEALED_SUPERVISOR' | 'APPEALED_ADMIN' | 'CLOSED';
+
+/** Lo que el motorizado ve/hace sobre denuncias en su contra (derecho de respuesta). */
+export const DriverSafetyApi = {
+  myIncidents: async () => (await api<{ incidents: ApiSafetyIncident[] }>('GET', '/driver-safety/incidents/mine')).incidents,
+  respond: async (incidentId: string, response: string) =>
+    (await api<{ incident: ApiSafetyIncident }>('POST', `/driver-safety/incidents/${encodeURIComponent(incidentId)}/respond`, { response })).incident,
 };
 
 // ---------------------------------------------------------------- Documentos del motorizado
@@ -204,6 +372,44 @@ export const DriverDocumentsApi = {
     `/driver/documents/${encodeURIComponent(driverId)}/${kind}`,
 };
 
+// ---------------------------------------------------------------- Checklist TAXI del motorizado (Fase 2A)
+export interface TaxiChecklistInput {
+  dniNumber: string;
+  licenseCategory: string;
+  soatExpiry: string;
+  technicalReviewExpiry: string;
+  tucNumber: string;
+  dniPhoto?: File | null;
+  soatPhoto?: File | null;
+  technicalReviewPhoto?: File | null;
+  tucPhoto?: File | null;
+  vehicleFrontPhoto?: File | null;
+  vehicleSidePhoto?: File | null;
+  vehiclePlatePhoto?: File | null;
+  facePhoto?: File | null;
+}
+
+const TAXI_CHECKLIST_FILE_FIELDS = [
+  'dniPhoto', 'soatPhoto', 'technicalReviewPhoto', 'tucPhoto',
+  'vehicleFrontPhoto', 'vehicleSidePhoto', 'vehiclePlatePhoto', 'facePhoto',
+] as const;
+
+export const TaxiChecklistApi = {
+  myChecklist: async () => (await api<{ checklist: ApiTaxiChecklist }>('GET', '/driver/taxi-checklist')).checklist,
+  submit: async (input: TaxiChecklistInput) => {
+    const form = new FormData();
+    for (const [k, v] of Object.entries(input)) {
+      if ((TAXI_CHECKLIST_FILE_FIELDS as readonly string[]).includes(k)) continue;
+      if (v !== undefined && v !== null) form.set(k, String(v));
+    }
+    for (const field of TAXI_CHECKLIST_FILE_FIELDS) {
+      const file = input[field];
+      if (file) form.set(field, file);
+    }
+    return (await apiUpload<{ checklist: ApiTaxiChecklist }>('/driver/taxi-checklist', form)).checklist;
+  },
+};
+
 // ---------------------------------------------------------------- Billetera del motorizado
 export const WalletApi = {
   me: async () => (await api<{ wallet: ApiWallet }>('GET', '/wallet/me')).wallet,
@@ -217,7 +423,7 @@ export const WalletApi = {
 };
 
 // ---------------------------------------------------------------- Motorizado
-export type DriverStatusStep = 'DRIVER_ARRIVING' | 'WAITING_FOR_OTP' | 'COMPLETED';
+export type DriverStatusStep = 'DRIVER_ARRIVING' | 'WAITING_FOR_OTP';
 
 export const DriverApi = {
   presence: (p: { lat: number; lng: number; online: boolean; heading?: number | null; speedKmh?: number | null }) =>
@@ -231,6 +437,8 @@ export const DriverApi = {
     (await api<{ ride: ApiRide }>('POST', `/rides/${encodeURIComponent(rideId)}/status`, { status })).ride,
   verifyOtp: async (rideId: string, code: string) =>
     (await api<{ ride: ApiRide }>('POST', `/rides/${encodeURIComponent(rideId)}/verify-otp`, { code })).ride,
+  verifyDeliveryOtp: async (rideId: string, code: string) =>
+    (await api<{ ride: ApiRide }>('POST', `/rides/${encodeURIComponent(rideId)}/verify-delivery-otp`, { code })).ride,
 };
 
 // ---------------------------------------------------------------- Direcciones (OpenStreetMap vía servidor)

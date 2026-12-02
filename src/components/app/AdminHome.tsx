@@ -3,12 +3,16 @@
  * Reemplaza el UPDATE a mano por phpMyAdmin. Solo lo ve users.is_admin = 1.
  */
 import React, { useCallback, useEffect, useState } from 'react';
-import { ShieldCheck, Check, X, Phone, Wallet, ImageOff, Star } from 'lucide-react';
+import { ShieldCheck, Check, X, Phone, Wallet, ImageOff, Star, ShieldAlert, Siren, Clock, ListChecks } from 'lucide-react';
 import { AdminApi, DriverDocumentsApi } from '../../api/endpoints';
 import { errorMessage, fetchProtectedImageUrl } from '../../api/http';
 import type { ApiDriverApplication, DriverReviewStatus } from '../../api/types';
 import { Card, PrimaryButton, GhostButton, ErrorText, Row } from './ui';
 import AdminTopups from './AdminTopups';
+import AdminCancellations from './AdminCancellations';
+import AdminSos from './AdminSos';
+import AdminWaitEscalations from './AdminWaitEscalations';
+import AdminAudit from './AdminAudit';
 
 /** Miniaturas de licencia/vehículo: solo pide las fotos si realmente existen. */
 function DriverPhotoThumbs({ driverId, hasLicense, hasVehicle }: { driverId: string; hasLicense: boolean; hasVehicle: boolean }) {
@@ -58,7 +62,7 @@ const TABS: { key: DriverReviewStatus; label: string }[] = [
 ];
 
 export default function AdminHome() {
-  const [section, setSection] = useState<'drivers' | 'topups'>('drivers');
+  const [section, setSection] = useState<'drivers' | 'topups' | 'cancellations' | 'sos' | 'wait' | 'audit'>('drivers');
   const [tab, setTab] = useState<DriverReviewStatus>('PENDING');
   const [drivers, setDrivers] = useState<ApiDriverApplication[]>([]);
   const [loading, setLoading] = useState(true);
@@ -114,7 +118,7 @@ export default function AdminHome() {
         <h2 className="text-lg font-black uppercase italic">Panel admin</h2>
       </div>
 
-      <div className="grid grid-cols-2 gap-1 text-[10px] font-mono uppercase font-bold">
+      <div className="grid grid-cols-3 gap-1 text-[9px] font-mono uppercase font-bold">
         <button
           type="button"
           onClick={() => setSection('drivers')}
@@ -129,9 +133,39 @@ export default function AdminHome() {
         >
           <Wallet size={12} />Recargas
         </button>
+        <button
+          type="button"
+          onClick={() => setSection('cancellations')}
+          className={`py-2 rounded-lg border flex items-center justify-center gap-1.5 ${section === 'cancellations' ? 'border-[#39FF14] text-[#39FF14] bg-[#39FF14]/10' : 'border-white/10 text-gray-400'}`}
+        >
+          <ShieldAlert size={12} />Cancel.
+        </button>
+        <button
+          type="button"
+          onClick={() => setSection('sos')}
+          className={`py-2 rounded-lg border flex items-center justify-center gap-1.5 ${section === 'sos' ? 'border-red-400 text-red-400 bg-red-400/10' : 'border-white/10 text-gray-400'}`}
+        >
+          <Siren size={12} />SOS/Chat
+        </button>
+        <button
+          type="button"
+          onClick={() => setSection('wait')}
+          className={`py-2 rounded-lg border flex items-center justify-center gap-1.5 ${section === 'wait' ? 'border-yellow-400 text-yellow-400 bg-yellow-400/10' : 'border-white/10 text-gray-400'}`}
+        >
+          <Clock size={12} />Espera
+        </button>
+        <button
+          type="button"
+          onClick={() => setSection('audit')}
+          className={`py-2 rounded-lg border flex items-center justify-center gap-1.5 ${section === 'audit' ? 'border-yellow-400 text-yellow-400 bg-yellow-400/10' : 'border-white/10 text-gray-400'}`}
+        >
+          <ListChecks size={12} />Auditoría
+        </button>
       </div>
 
-      {section === 'topups' ? <AdminTopups /> : (
+      {section === 'topups' ? <AdminTopups /> : section === 'cancellations' ? <AdminCancellations />
+        : section === 'sos' ? <AdminSos /> : section === 'wait' ? <AdminWaitEscalations />
+        : section === 'audit' ? <AdminAudit /> : (
       <>
       <div className="grid grid-cols-5 gap-1 text-[9px] font-mono uppercase font-bold">
         {TABS.map((t) => (

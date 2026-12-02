@@ -13,7 +13,12 @@ export type RealtimeEvent =
   | { type: 'offer'; rideId: string; assignmentId: string }          // motorizado: tienes una oferta nueva
   | { type: 'offer.closed'; assignmentId: string; reason: string }   // motorizado: esa oferta ya no está
   | { type: 'ride'; rideId: string; status: string }                 // cliente/motorizado: el pedido cambió
-  | { type: 'ride.location'; rideId: string; lat: number; lng: number; heading: number | null };
+  | { type: 'ride.location'; rideId: string; lat: number; lng: number; heading: number | null }
+  | { type: 'chat'; rideId: string }                                 // cliente/motorizado: hay mensaje nuevo en el pedido
+  | { type: 'destination_change'; rideId: string }                   // cliente/motorizado: cambio de destino propuesto/decidido
+  | { type: 'sos'; eventId: string; emergencyType: string }          // soporte: se reportó una emergencia
+  | { type: 'wait_escalation'; rideId: string }                      // soporte: espera vencida, escalada
+  | { type: 'scheduled_no_driver'; scheduledRideId: string };        // cliente: su reserva TAXI no encontró conductor a T-30
 
 export interface PendingNotice {
   userId: string;

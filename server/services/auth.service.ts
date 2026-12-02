@@ -39,7 +39,8 @@ const MIN_PASSWORD = 6;
  *    una sola vez con 64 bytes aleatorios (permiso 600). Así nadie tiene que inventarla ni verla.
  */
 let cachedSecret: string | null = null;
-const jwtSecret = (): string => {
+/** Exportado para que el validador de arranque (server/config/env-check.ts) reutilice esta misma lógica. */
+export const jwtSecret = (): string => {
   if (cachedSecret) return cachedSecret;
   let s = process.env.JWT_SECRET;
   const file = process.env.JWT_SECRET_FILE;

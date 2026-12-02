@@ -29,16 +29,20 @@ export type RideStatus =
   | 'SEARCHING_DRIVER' | 'DRIVER_ASSIGNED' | 'DRIVER_ARRIVING' | 'WAITING_FOR_OTP'
   | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED' | 'EXPIRED';
 
-/** Cambios que el motorizado puede pedir directamente (IN_PROGRESS solo con código). */
+/**
+ * Cambios que el motorizado puede pedir directamente.
+ * IN_PROGRESS -> COMPLETED no está aquí a propósito: solo verifyDeliveryOtp() puede
+ * cerrar el pedido, igual que solo verifyOtp() puede pasar de WAITING_FOR_OTP a IN_PROGRESS.
+ */
 export const DRIVER_TRANSITIONS: Record<string, RideStatus[]> = {
   DRIVER_ASSIGNED: ['DRIVER_ARRIVING'],
   DRIVER_ARRIVING: ['WAITING_FOR_OTP'],
-  IN_PROGRESS: ['COMPLETED'],
 };
 
 const OTP_MAX_ATTEMPTS = 3;
 
-const otpSecret = (): string => {
+/** Exportado para que el validador de arranque (server/config/env-check.ts) reutilice esta misma lógica. */
+export const otpSecret = (): string => {
   const s = process.env.OTP_SECRET;
   if (!s && process.env.NODE_ENV === 'production') throw new Error('OTP_SECRET no configurado.');
   return s || 'ZENITH_DEV_OTP_SECRET';
@@ -46,6 +50,10 @@ const otpSecret = (): string => {
 
 export const hashOtp = (rideId: string, code: string): string =>
   crypto.createHmac('sha256', otpSecret()).update(`${rideId}:${code}`).digest('hex');
+
+/** PIN de entrega: hash con dominio separado del de recojo (misma clave, distinta sal textual). */
+export const hashDeliveryOtp = (rideId: string, code: string): string =>
+  crypto.createHmac('sha256', otpSecret()).update(`${rideId}:DELIVERY:${code}`).digest('hex');
 
 export interface DeliveryDetails {
   description?: string;
@@ -70,7 +78,7 @@ export interface FoodOrderDetails {
   notes?: string;
 }
 
-export type OrderType = 'DELIVERY' | 'FOOD';
+export type OrderType = 'DELIVERY' | 'FOOD' | 'TAXI';
 
 export interface RequestRideInput {
   quote: ServerQuoteResult;
@@ -126,7 +134,7 @@ const parseJson = <T>(v: unknown): T | null => {
 };
 
 export const toRideView = (r: RowDataPacket): RideView => {
-  const orderType = (r.order_type === 'FOOD' ? 'FOOD' : 'DELIVERY') as OrderType;
+  const orderType = (r.order_type === 'FOOD' ? 'FOOD' : r.order_type === 'TAXI' ? 'TAXI' : 'DELIVERY') as OrderType;
   const isFood = orderType === 'FOOD';
   return {
     id: String(r.id),
@@ -142,7 +150,7 @@ export const toRideView = (r: RowDataPacket): RideView => {
     price: toNum(r.protected_price),
     distanceKm: r.distance_km !== null ? toNum(r.distance_km) : null,
     paymentMethod: String(r.payment_method),
-    delivery: isFood ? null : parseJson<DeliveryDetails>(r.package_info),
+    delivery: orderType === 'DELIVERY' ? parseJson<DeliveryDetails>(r.package_info) : null,
     orderType,
     food: isFood ? parseJson<FoodOrderDetails>(r.package_info) : null,
     restaurantId: r.restaurant_id ?? null,
@@ -187,13 +195,22 @@ export class RideService {
     const check = verifyQuoteSignature(quote);
     if (!check.valid) throw new HttpError(400, `Cotización no válida: ${check.reason}. Vuelve a cotizar.`);
 
+    // Candado explícito: una cotización TAXI no puede canjearse como DELIVERY/FOOD ni viceversa.
+    // (El HMAC ya ata serviceType a la firma; esto solo da un mensaje claro en vez de un 400 genérico).
+    const quoteServiceType = (quote as ServerQuoteResult).serviceType;
+    const wantsTaxi = input.orderType === 'TAXI';
+    const quoteIsTaxi = quoteServiceType === 'TAXI';
+    if (wantsTaxi !== quoteIsTaxi) {
+      throw new HttpError(400, 'La cotización no corresponde al tipo de servicio solicitado.');
+    }
+
     const paymentMethod = ['cash', 'yape', 'plin'].includes(String(input.paymentMethod)) ? String(input.paymentMethod) : 'cash';
     const idemKey = (cleanText(input.idempotencyKey, 120) || quote.quoteId).slice(0, 120);
     const payloadHash = crypto.createHash('sha256')
       .update(JSON.stringify({ p: input.passengerId, q: quote.quoteId, f: quote.totalFare.toFixed(2) }))
       .digest('hex');
 
-    const orderType: OrderType = input.orderType === 'FOOD' ? 'FOOD' : 'DELIVERY';
+    const orderType: OrderType = input.orderType === 'FOOD' ? 'FOOD' : input.orderType === 'TAXI' ? 'TAXI' : 'DELIVERY';
 
     const delivery: DeliveryDetails | null = orderType === 'DELIVERY' && input.delivery ? {
       description: cleanText(input.delivery.description, 300),
@@ -234,6 +251,9 @@ export class RideService {
 
       const rideId = crypto.randomUUID();
       const otpCode = crypto.randomInt(1000, 10000).toString();
+      // PIN de entrega: independiente del de recojo (requisito: deben ser diferentes).
+      let deliveryOtpCode = crypto.randomInt(1000, 10000).toString();
+      while (deliveryOtpCode === otpCode) deliveryOtpCode = crypto.randomInt(1000, 10000).toString();
       const city = quote.marketZone?.city || resolveCityFromCoordinates(quote.origin.lat, quote.origin.lng, quote.origin.address).city;
 
       await conn.execute(
@@ -242,9 +262,9 @@ export class RideService {
            origin_address, origin_lat, origin_lng, destination_address, destination_lat, destination_lng,
            distance_km, duration_min, protected_price, normal_fare, multiplier, payment_method,
            pricing_seal, pricing_version, quote_id, solicitude_status, package_info,
-           otp_code, otp_hash, otp_expires_at, search_expires_at)
+           otp_code, otp_hash, otp_expires_at, search_expires_at, delivery_otp_code, delivery_otp_hash)
          VALUES (?, ?, ?, ?, 'SEARCHING_DRIVER', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'REQUESTED', ?,
-                 ?, ?, NOW(3) + INTERVAL ? MINUTE, NOW(3) + INTERVAL ? SECOND)`,
+                 ?, ?, NOW(3) + INTERVAL ? MINUTE, NOW(3) + INTERVAL ? SECOND, ?, ?)`,
         [
           rideId, input.passengerId, user.full_name, user.phone, orderType, input.restaurantId ?? null, city,
           quote.origin.address.slice(0, 255), quote.origin.lat, quote.origin.lng,
@@ -252,6 +272,7 @@ export class RideService {
           quote.distance, quote.duration ?? null, quote.totalFare, quote.normalFare, quote.multiplier, paymentMethod,
           quote.pricingSeal, quote.pricingVersion, quote.quoteId, packageInfo ? JSON.stringify(packageInfo) : null,
           otpCode, hashOtp(rideId, otpCode), otpMinutes, searchSeconds,
+          deliveryOtpCode, hashDeliveryOtp(rideId, deliveryOtpCode),
         ]
       );
       await conn.execute(
@@ -272,16 +293,22 @@ export class RideService {
   }
 
   /** Datos del pedido para cliente o motorizado asignado. */
-  static async getRide(rideId: string, userId: string, isAdmin = false): Promise<RideView & { otpCode?: string }> {
+  static async getRide(rideId: string, userId: string, isAdmin = false): Promise<RideView & { otpCode?: string; deliveryOtpCode?: string }> {
     const [rows] = await getPool().query<RowDataPacket[]>('SELECT * FROM rides WHERE id = ?', [rideId]);
     const r = rows[0];
     if (!r) throw new HttpError(404, 'Pedido no encontrado.');
     const isPassenger = r.passenger_id === userId;
     if (!isPassenger && r.driver_id !== userId && !isAdmin) throw new HttpError(403, 'No tienes acceso a este pedido.');
     const view = toRideView(r);
+    if (!isPassenger) return view; // el motorizado nunca ve ningún PIN, de recojo ni de entrega.
     // El código de recojo solo lo ve el cliente, y solo mientras sirve.
-    if (isPassenger && !Number(r.otp_verified) && ['DRIVER_ASSIGNED', 'DRIVER_ARRIVING', 'WAITING_FOR_OTP', 'SEARCHING_DRIVER'].includes(String(r.status))) {
+    if (!Number(r.otp_verified) && ['DRIVER_ASSIGNED', 'DRIVER_ARRIVING', 'WAITING_FOR_OTP', 'SEARCHING_DRIVER'].includes(String(r.status))) {
       return { ...view, otpCode: String(r.otp_code || '') };
+    }
+    // El código de entrega solo se revela al cliente tras confirmarse el recojo, y solo
+    // mientras el servicio sigue activo (no se regenera al consultarlo).
+    if (!Number(r.delivery_otp_verified) && r.status === 'IN_PROGRESS') {
+      return { ...view, deliveryOtpCode: String(r.delivery_otp_code || '') };
     }
     return view;
   }
@@ -404,13 +431,8 @@ export class RideService {
       const extra: Record<string, string> = {
         DRIVER_ARRIVING: ", transit_status = 'TO_PICKUP'",
         WAITING_FOR_OTP: ", transit_status = 'AT_PICKUP', pickup_arrived_at = NOW(3)",
-        COMPLETED: ", transit_status = 'AT_DESTINATION', solicitude_status = 'COMPLETED', destination_arrived_at = NOW(3), completed_at = NOW(3)",
       };
       await conn.execute(`UPDATE rides SET status = ?${extra[next] || ''} WHERE id = ?`, [next, rideId]);
-      if (next === 'COMPLETED') {
-        await conn.execute(`UPDATE drivers_online SET status = 'AVAILABLE', current_ride_id = NULL WHERE driver_id = ?`, [driverId]);
-        await WalletService.chargeRideCommission(conn, rideId, driverId, Number(ride.protected_price));
-      }
       await event(conn, rideId, 'MOTORIZADO', driverId, `STATUS_${next}`);
       const [rows] = await conn.query<RowDataPacket[]>('SELECT * FROM rides WHERE id = ?', [rideId]);
       return toRideView(rows[0]);
@@ -445,6 +467,45 @@ export class RideService {
       return { ok: true as const, ride: toRideView(rows[0]) };
     });
     // El intento fallido se guarda (fuera del rollback) y luego se informa.
+    if (!outcome.ok) throw new HttpError(400, `Código incorrecto. Te quedan ${Math.max(0, outcome.left)} intentos.`);
+    notify(rideNotices(outcome.ride));
+    return outcome.ride;
+  }
+
+  /**
+   * El motorizado ingresa el código que le dicta el CLIENTE al momento de la entrega.
+   * Es el único camino que puede cerrar el pedido (ver DRIVER_TRANSITIONS). 3 intentos,
+   * independientes del PIN de recojo.
+   */
+  static async verifyDeliveryOtp(rideId: string, driverId: string, code: unknown): Promise<RideView> {
+    const outcome = await withTransaction(async (conn) => {
+      const ride = await lockRide(conn, rideId);
+      if (ride.driver_id !== driverId) throw new HttpError(403, 'Este pedido no es tuyo.');
+      if (ride.status === 'COMPLETED') throw new HttpError(400, 'Este pedido ya fue entregado.');
+      if (ride.status !== 'IN_PROGRESS') throw new HttpError(400, 'Primero debes iniciar el viaje con el código de recojo.');
+      if (Number(ride.delivery_otp_attempts) >= OTP_MAX_ATTEMPTS) {
+        throw new HttpError(429, 'Código de entrega bloqueado por intentos. Contacta a soporte.');
+      }
+
+      const given = typeof code === 'string' ? code.trim() : '';
+      const ok = /^\d{4}$/.test(given) &&
+        crypto.timingSafeEqual(Buffer.from(hashDeliveryOtp(rideId, given), 'hex'), Buffer.from(String(ride.delivery_otp_hash), 'hex'));
+      if (!ok) {
+        await conn.execute('UPDATE rides SET delivery_otp_attempts = delivery_otp_attempts + 1 WHERE id = ?', [rideId]);
+        await event(conn, rideId, 'MOTORIZADO', driverId, 'DELIVERY_OTP_CHECK', 'WRONG');
+        return { ok: false as const, left: OTP_MAX_ATTEMPTS - Number(ride.delivery_otp_attempts) - 1 };
+      }
+      await conn.execute(
+        `UPDATE rides SET status = 'COMPLETED', delivery_otp_verified = 1, delivery_status = 'DELIVERED_OTP',
+           transit_status = 'AT_DESTINATION', solicitude_status = 'COMPLETED',
+           destination_arrived_at = NOW(3), completed_at = NOW(3) WHERE id = ?`, [rideId]
+      );
+      await conn.execute(`UPDATE drivers_online SET status = 'AVAILABLE', current_ride_id = NULL WHERE driver_id = ?`, [driverId]);
+      await WalletService.chargeRideCommission(conn, rideId, driverId, Number(ride.protected_price), String(ride.order_type));
+      await event(conn, rideId, 'MOTORIZADO', driverId, 'DELIVERY_OTP_CHECK', 'OK');
+      const [rows] = await conn.query<RowDataPacket[]>('SELECT * FROM rides WHERE id = ?', [rideId]);
+      return { ok: true as const, ride: toRideView(rows[0]) };
+    });
     if (!outcome.ok) throw new HttpError(400, `Código incorrecto. Te quedan ${Math.max(0, outcome.left)} intentos.`);
     notify(rideNotices(outcome.ride));
     return outcome.ride;

@@ -2,7 +2,7 @@
  * ZÉNITH — Pantalla del cliente sobre la API MySQL.
  * Recojo + entrega -> precio firmado por el servidor -> pedir -> seguir al motorizado.
  */
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Wifi, WifiOff, Phone, CheckCircle2, XCircle } from 'lucide-react';
 import { RidesApi, PricingApi, GeoApi } from '../../api/endpoints';
 import { errorMessage } from '../../api/http';
@@ -11,7 +11,12 @@ import { ACTIVE_RIDE_STATUSES, ApiQuote, ApiRide, ApiUser, GeoPoint, Place } fro
 import AddressPicker from './AddressPicker';
 import ZenithMap from './ZenithMap';
 import FoodOrder from './FoodOrder';
+import TaxiOrder from './TaxiOrder';
 import { Card, PrimaryButton, GhostButton, ErrorText, Row, PlaceLine, soles, STATUS_LABEL, PAYMENT_LABEL } from './ui';
+import RideChatSos from './RideChatSos';
+import WaitTimer from './WaitTimer';
+import DestinationChangePanel from './DestinationChangePanel';
+import DisputeForm from './DisputeForm';
 
 type Payment = 'cash' | 'yape' | 'plin';
 
@@ -22,7 +27,7 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
   const [loading, setLoading] = useState(true);
   const [ride, setRide] = useState<ApiRide | null>(null);
   const [finished, setFinished] = useState<ApiRide | null>(null);
-  const [tab, setTab] = useState<'encomienda' | 'comida'>('encomienda');
+  const [tab, setTab] = useState<'encomienda' | 'comida' | 'taxi'>('encomienda');
 
   // Formulario
   const [origin, setOrigin] = useState<Place | null>(null);
@@ -37,6 +42,12 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [cxRequested, setCxRequested] = useState(false);
+  const cxRideId = useRef<string | null>(null);
+  if (ride?.id !== cxRideId.current) {
+    cxRideId.current = ride?.id ?? null;
+    if (cxRequested) setCxRequested(false);
+  }
 
   const act = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -59,8 +70,12 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
         return;
       }
       if (ACTIVE_RIDE_STATUSES.includes(r.status)) {
-        // El código de recojo solo viene en GET /rides/:id; se conserva si la respuesta no lo trae.
-        setRide((prev) => ({ ...r, otpCode: r.otpCode ?? (prev?.id === r.id ? prev.otpCode : undefined) }));
+        // Los códigos (recojo y entrega) solo vienen en GET /rides/:id; se conservan si la respuesta no los trae.
+        setRide((prev) => ({
+          ...r,
+          otpCode: r.otpCode ?? (prev?.id === r.id ? prev.otpCode : undefined),
+          deliveryOtpCode: r.deliveryOtpCode ?? (prev?.id === r.id ? prev.deliveryOtpCode : undefined),
+        }));
       } else {
         setRide(null);
         setFinished(r);
@@ -135,6 +150,12 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
     setFinished(r);
   });
 
+  const requestCx = () => ride && act(async () => {
+    const reason = window.prompt('Explica brevemente el motivo para soporte:') || undefined;
+    await RidesApi.requestCancellationReview(ride.id, reason);
+    setCxRequested(true);
+  });
+
   const newOrder = () => {
     setFinished(null);
     setDestination(null);
@@ -165,6 +186,7 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
         </div>
         <PlaceLine tag="Entrega" address={finished.destination.address} />
         {ok && <Row label="Total" value={`${soles(finished.food ? finished.food.subtotal + finished.price : finished.price)} · ${PAYMENT_LABEL[finished.paymentMethod] || finished.paymentMethod}`} />}
+        <DisputeForm rideId={finished.id} />
         <PrimaryButton onClick={newOrder}>Hacer otro pedido</PrimaryButton>
       </Card>
     );
@@ -172,6 +194,8 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
 
   if (ride) {
     const showOtp = ride.otpCode && ['DRIVER_ASSIGNED', 'DRIVER_ARRIVING', 'WAITING_FOR_OTP'].includes(ride.status);
+    const showDeliveryOtp = ride.deliveryOtpCode && ride.status === 'IN_PROGRESS';
+    const showCxRequest = ride.status === 'IN_PROGRESS';
     return (
       <div className="space-y-4">
         {conn}
@@ -179,10 +203,17 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
         <Card>
           <p className="text-[10px] font-mono uppercase text-[#39FF14] tracking-widest">{STATUS_LABEL[ride.status]}</p>
           {ride.status === 'SEARCHING_DRIVER' && <p className="text-xs text-gray-400">Estamos avisando al motorizado más cercano…</p>}
+          <WaitTimer rideId={ride.id} active={ride.status === 'WAITING_FOR_OTP'} />
           {showOtp && (
             <div className="text-center bg-[#39FF14]/10 border border-[#39FF14]/40 rounded-xl py-3">
               <p className="text-[10px] font-mono uppercase text-gray-400">Código de recojo (dáselo al motorizado)</p>
               <p className="text-4xl font-black tracking-[0.4em] text-[#39FF14]">{ride.otpCode}</p>
+            </div>
+          )}
+          {showDeliveryOtp && (
+            <div className="text-center bg-[#39FF14]/10 border border-[#39FF14]/40 rounded-xl py-3">
+              <p className="text-[10px] font-mono uppercase text-gray-400">Código de entrega (dalo solo al recibir el pedido)</p>
+              <p className="text-4xl font-black tracking-[0.4em] text-[#39FF14]">{ride.deliveryOtpCode}</p>
             </div>
           )}
           {ride.driverName && (
@@ -215,8 +246,21 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
           )}
           <Row label="Total" value={`${soles(ride.food ? ride.food.subtotal + ride.price : ride.price)} · ${PAYMENT_LABEL[ride.paymentMethod] || ride.paymentMethod}`} />
           {ride.status !== 'IN_PROGRESS' && <GhostButton disabled={busy} onClick={cancel}>Cancelar pedido</GhostButton>}
+          {showCxRequest && (
+            cxRequested ? (
+              <p className="text-[10px] font-mono uppercase text-yellow-500 text-center">Solicitud enviada a soporte, en revisión</p>
+            ) : (
+              <GhostButton disabled={busy} onClick={requestCx}>Pedir cancelación a soporte</GhostButton>
+            )
+          )}
           <ErrorText text={error} />
         </Card>
+        <DestinationChangePanel
+          rideId={ride.id}
+          myUserId={user.id}
+          active={['DRIVER_ASSIGNED', 'DRIVER_ARRIVING', 'WAITING_FOR_OTP', 'IN_PROGRESS'].includes(ride.status)}
+        />
+        <RideChatSos rideId={ride.id} myUserId={user.id} fallbackLat={ride.origin.lat} fallbackLng={ride.origin.lng} />
       </div>
     );
   }
@@ -224,21 +268,23 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
   return (
     <div className="space-y-4">
       {conn}
-      <div className="grid grid-cols-2 gap-2 text-xs font-mono uppercase font-bold">
-        {(['encomienda', 'comida'] as const).map((t) => (
+      <div className="grid grid-cols-3 gap-2 text-xs font-mono uppercase font-bold">
+        {(['encomienda', 'comida', 'taxi'] as const).map((t) => (
           <button
             key={t}
             type="button"
             onClick={() => setTab(t)}
             className={`py-2.5 rounded-xl border ${tab === t ? 'border-[#39FF14] text-[#39FF14] bg-[#39FF14]/10' : 'border-white/10 text-gray-400'}`}
           >
-            {t === 'encomienda' ? 'Enviar algo' : 'Pedir comida'}
+            {t === 'encomienda' ? 'Enviar algo' : t === 'comida' ? 'Pedir comida' : 'Taxi'}
           </button>
         ))}
       </div>
 
       {tab === 'comida' ? (
         <FoodOrder onOrdered={(r) => setRide(r)} />
+      ) : tab === 'taxi' ? (
+        <TaxiOrder onOrdered={(r) => setRide(r)} />
       ) : (
       <>
       <ZenithMap origin={origin} destination={destination} onPick={pickOnMap} />

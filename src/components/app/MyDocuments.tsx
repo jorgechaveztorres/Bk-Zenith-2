@@ -8,6 +8,7 @@ import { DriverDocumentsApi } from '../../api/endpoints';
 import { errorMessage, fetchProtectedImageUrl } from '../../api/http';
 import type { ApiDriverProfile } from '../../api/types';
 import { Card, PrimaryButton, ErrorText, Row } from './ui';
+import TaxiChecklist from './TaxiChecklist';
 
 const STATUS_BADGE: Record<string, { text: string; icon: React.ReactNode; className: string }> = {
   PENDING: { text: 'Sin enviar', icon: <FileText size={13} />, className: 'text-gray-400 border-white/10' },
@@ -28,7 +29,7 @@ export default function MyDocuments() {
   const vehicleFile = useRef<File | null>(null);
 
   const [form, setForm] = useState({
-    vehicleCategory: 'moto', vehiclePlate: '', vehicleBrand: '', vehicleModel: '',
+    vehicleCategory: '', vehiclePlate: '', vehicleBrand: '', vehicleModel: '',
     vehicleYear: '', vehicleColor: '', licenseNumber: '', licenseExpiry: '', yapePlinPhone: '',
   });
 
@@ -39,7 +40,7 @@ export default function MyDocuments() {
       const p = await DriverDocumentsApi.myProfile();
       setProfile(p);
       setForm({
-        vehicleCategory: p.vehicle.category || 'moto',
+        vehicleCategory: (p.vehicle.category || '').toUpperCase(),
         vehiclePlate: p.vehicle.plate || '',
         vehicleBrand: p.vehicle.brand || '',
         vehicleModel: p.vehicle.model || '',
@@ -67,6 +68,7 @@ export default function MyDocuments() {
   };
 
   const submit = () => {
+    if (form.vehicleCategory !== 'MOTO' && form.vehicleCategory !== 'AUTO') return setError('Elige el tipo de vehículo: Moto o Auto.');
     if (!form.vehiclePlate.trim()) return setError('Escribe la placa de tu vehículo.');
     if (!form.licenseNumber.trim()) return setError('Escribe el número de tu licencia/brevete.');
     if (!licenseFile.current && !profile?.hasLicensePhoto) return setError('Sube la foto de tu licencia/brevete.');
@@ -135,6 +137,11 @@ export default function MyDocuments() {
       <Card>
         <p className="text-sm font-bold">Vehículo</p>
         <div className="grid grid-cols-2 gap-2">
+          <select required disabled={!canEdit} className="col-span-2 bg-white/5 border border-white/10 focus:border-[#39FF14] rounded-xl px-3 py-2.5 text-sm outline-none disabled:opacity-60" value={form.vehicleCategory} onChange={(e) => setForm((f) => ({ ...f, vehicleCategory: e.target.value }))}>
+            <option value="" disabled>Elige tu tipo de vehículo...</option>
+            <option value="MOTO">Moto</option>
+            <option value="AUTO">Auto (Taxi)</option>
+          </select>
           <input disabled={!canEdit} className="col-span-2 bg-white/5 border border-white/10 focus:border-[#39FF14] rounded-xl px-3 py-2.5 text-sm outline-none disabled:opacity-60" placeholder="Placa" value={form.vehiclePlate} onChange={(e) => setForm((f) => ({ ...f, vehiclePlate: e.target.value.toUpperCase() }))} maxLength={15} />
           <input disabled={!canEdit} className="bg-white/5 border border-white/10 focus:border-[#39FF14] rounded-xl px-3 py-2.5 text-sm outline-none disabled:opacity-60" placeholder="Marca" value={form.vehicleBrand} onChange={(e) => setForm((f) => ({ ...f, vehicleBrand: e.target.value }))} maxLength={60} />
           <input disabled={!canEdit} className="bg-white/5 border border-white/10 focus:border-[#39FF14] rounded-xl px-3 py-2.5 text-sm outline-none disabled:opacity-60" placeholder="Modelo" value={form.vehicleModel} onChange={(e) => setForm((f) => ({ ...f, vehicleModel: e.target.value }))} maxLength={60} />
@@ -179,6 +186,8 @@ export default function MyDocuments() {
       </Card>
 
       {canEdit && <PrimaryButton busy={busy} onClick={submit}>Enviar a revisión</PrimaryButton>}
+
+      {form.vehicleCategory === 'AUTO' && <TaxiChecklist />}
     </div>
   );
 }

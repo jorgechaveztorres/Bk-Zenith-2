@@ -52,7 +52,7 @@ export interface DeliveryDetails {
   notes?: string;
 }
 
-export type OrderType = 'DELIVERY' | 'FOOD';
+export type OrderType = 'DELIVERY' | 'FOOD' | 'TAXI';
 
 export interface FoodOrderItem {
   menuItemId: string;
@@ -85,6 +85,72 @@ export interface ApiRestaurant {
 }
 
 export type DriverReviewStatus = 'PENDING' | 'UNDER_REVIEW' | 'APPROVED' | 'REJECTED' | 'SUSPENDED';
+
+export type CancellationRequestStatus = 'PENDING' | 'RESOLVED_CONTINUE' | 'RESOLVED_CANCELLED' | 'RESOLVED_OTHER';
+
+export interface ApiCancellationRequest {
+  id: string;
+  rideId: string;
+  requestedBy: string;
+  requesterRole: 'SOLICITANTE' | 'MOTORIZADO';
+  reason: string | null;
+  status: CancellationRequestStatus;
+  resolutionNote: string | null;
+  resolvedBy: string | null;
+  resolvedAt: string | null;
+  createdAt: string;
+}
+
+export interface ApiChatMessage {
+  id: string;
+  rideId: string;
+  senderId: string;
+  senderName: string | null;
+  senderRole: 'SOLICITANTE' | 'MOTORIZADO';
+  message: string;
+  createdAt: string;
+}
+
+export type EmergencyType =
+  | 'ACCIDENTE' | 'ROBO_ASALTO' | 'ACOSO' | 'AVERIA_VEHICULO'
+  | 'PROBLEMA_CON_CLIENTE' | 'PROBLEMA_CON_MOTORIZADO' | 'OTRO';
+
+export interface ApiSosEvent {
+  id: string;
+  rideId: string | null;
+  userId: string;
+  userRole: 'SOLICITANTE' | 'MOTORIZADO';
+  emergencyType: EmergencyType;
+  lat: number;
+  lng: number;
+  address: string | null;
+  comment: string | null;
+  resolved: boolean;
+  resolutionNote: string | null;
+  resolvedBy: string | null;
+  resolvedAt: string | null;
+  createdAt: string;
+}
+
+export interface ApiWaitStatus {
+  waiting: boolean;
+  arrivedAt: string | null;
+  waitMinutes: number;
+  remainingSeconds: number | null;
+  escalated: boolean;
+}
+
+export type WaitEscalationStatus = 'PENDING' | 'RESOLVED';
+
+export interface ApiWaitEscalation {
+  id: string;
+  rideId: string;
+  status: WaitEscalationStatus;
+  resolutionNote: string | null;
+  resolvedBy: string | null;
+  resolvedAt: string | null;
+  createdAt: string;
+}
 
 export interface ApiDriverApplication {
   userId: string;
@@ -170,6 +236,7 @@ export interface ApiRide {
   cancelReason: string | null;
   /** Solo para el cliente, mientras el código de recojo sirve. */
   otpCode?: string;
+  deliveryOtpCode?: string;
 }
 
 export interface ApiRideHistoryPage {
@@ -255,4 +322,134 @@ export type RealtimeEvent =
   | { type: 'offer'; rideId: string; assignmentId: string }
   | { type: 'offer.closed'; assignmentId: string; reason: string }
   | { type: 'ride'; rideId: string; status: string }
-  | { type: 'ride.location'; rideId: string; lat: number; lng: number; heading: number | null };
+  | { type: 'ride.location'; rideId: string; lat: number; lng: number; heading: number | null }
+  | { type: 'chat'; rideId: string }
+  | { type: 'destination_change'; rideId: string };
+
+// --------------------------------------------- Evidencia fotográfica (Bloque A)
+export type EvidenceStage = 'PICKUP' | 'DELIVERY' | 'INCIDENT' | 'CUSTODY' | 'RETURN';
+export interface ApiEvidence {
+  id: string;
+  rideId: string;
+  uploadedBy: string;
+  stage: EvidenceStage;
+  lat: number | null;
+  lng: number | null;
+  createdAt: string;
+}
+
+// --------------------------------------------- Seguridad del motorizado (Bloque B)
+export type IncidentCategory = 'CONDUCTA_INAPROPIADA' | 'MANEJO_TEMERARIO' | 'ALTERACION_PEDIDO' | 'AGRESION' | 'FRAUDE' | 'OTRO';
+export type IncidentStatus = 'PENDING' | 'UNDER_REVIEW' | 'CONFIRMED' | 'DISMISSED' | 'FALSE_REPORT';
+export interface ApiSafetyIncident {
+  id: string;
+  driverId: string;
+  rideId: string | null;
+  reportedBy: string;
+  reporterRole: 'SOLICITANTE' | 'ADMIN' | 'SYSTEM';
+  category: IncidentCategory;
+  description: string;
+  status: IncidentStatus;
+  driverResponse: string | null;
+  driverRespondedAt: string | null;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  decisionNote: string | null;
+  createdAt: string;
+}
+export interface ApiDriverRestriction {
+  id: string;
+  driverId: string;
+  incidentId: string | null;
+  reason: string;
+  appliedBy: string;
+  startsAt: string;
+  endsAt: string;
+  extended: boolean;
+  liftedAt: string | null;
+  active: boolean;
+  createdAt: string;
+}
+
+// --------------------------------------------- Cambio de destino (Bloque C)
+export type DestinationChangeStatus = 'PENDING' | 'APPLIED' | 'REJECTED_ESCALATED' | 'CANCELLED';
+export interface ApiDestinationChange {
+  id: string;
+  rideId: string;
+  requestedBy: string;
+  requesterRole: 'SOLICITANTE' | 'MOTORIZADO';
+  originalDestination: { address: string; lat: number; lng: number };
+  newDestination: { address: string; lat: number; lng: number };
+  newDistanceKm: number | null;
+  newPrice: number | null;
+  passengerAccepted: boolean | null;
+  driverAccepted: boolean | null;
+  status: DestinationChangeStatus;
+  createdAt: string;
+}
+
+// --------------------------------------------- Disputas y apelaciones (Bloque D)
+export type DisputeCategory = 'COBRO' | 'SERVICIO' | 'SEGURIDAD' | 'PRODUCTO' | 'OTRO';
+export type DisputeStatus = 'OPEN' | 'DECIDED' | 'APPEALED_SUPERVISOR' | 'APPEALED_ADMIN' | 'CLOSED';
+export interface ApiDispute {
+  id: string;
+  rideId: string;
+  filedBy: string;
+  filerRole: 'SOLICITANTE' | 'MOTORIZADO';
+  category: DisputeCategory;
+  description: string;
+  proposedAdjustment: number | null;
+  status: DisputeStatus;
+  decision: string | null;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  decisionNotifiedAt: string | null;
+  createdAt: string;
+}
+export interface ApiDisputeAppeal {
+  id: string;
+  disputeId: string;
+  level: 'SUPERVISOR' | 'ADMIN_SUPERIOR';
+  filedBy: string;
+  reason: string;
+  status: 'PENDING' | 'DECIDED';
+  decision: string | null;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  createdAt: string;
+}
+
+// --------------------------------------------- Tracking / desvío de ruta (Bloque E)
+export interface ApiRouteDeviationAlert {
+  id: string;
+  rideId: string;
+  driverId: string;
+  deviationKm: number;
+  status: 'OPEN' | 'ACKNOWLEDGED';
+  note: string | null;
+  createdAt: string;
+}
+
+// --------------------------------------------- TAXI programado (Fase 2A)
+export interface ApiScheduledRide {
+  id: string;
+  status: 'pending' | 'active' | 'cancelled' | 'no_driver';
+  scheduledAt: string;
+  maxPrice: number;
+  rideId: string | null;
+  originAddress: string;
+  destAddress: string;
+}
+
+// --------------------------------------------- Checklist TAXI del motorizado (Fase 2A)
+export interface ApiTaxiChecklist {
+  userId: string;
+  dniNumber: string | null;
+  licenseCategory: string | null;
+  soatExpiry: string | null;
+  technicalReviewExpiry: string | null;
+  tucNumber: string | null;
+  hasAllPhotos: boolean;
+  complete: boolean;
+  submittedAt: string | null;
+}

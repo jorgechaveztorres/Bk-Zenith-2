@@ -11,6 +11,10 @@ import { useRealtime, useRealtimeConnected, usePolling } from '../../api/hooks';
 import { currentFix, watchFix, navUrl, Fix } from '../../api/gps';
 import { ACTIVE_RIDE_STATUSES, ApiOffer, ApiRide, ApiUser } from '../../api/types';
 import { Card, PrimaryButton, GhostButton, ErrorText, Row, PlaceLine, soles, STATUS_LABEL, PAYMENT_LABEL } from './ui';
+import RideChatSos from './RideChatSos';
+import WaitTimer from './WaitTimer';
+import DestinationChangePanel from './DestinationChangePanel';
+import EvidenceUpload from './EvidenceUpload';
 
 const PRESENCE_EVERY_MS = 15_000;
 
@@ -24,10 +28,16 @@ export default function DriverHome({ user }: { user: ApiUser }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState<ApiRide | null>(null);
+  const [cxRequested, setCxRequested] = useState(false);
 
   const lastFix = useRef<Fix | null>(null);
   const lastSent = useRef(0);
   const stopWatch = useRef<(() => void) | null>(null);
+  const cxRideId = useRef<string | null>(null);
+  if (ride?.id !== cxRideId.current) {
+    cxRideId.current = ride?.id ?? null;
+    if (cxRequested) setCxRequested(false);
+  }
 
   // ------------------------------------------------------------ Carga inicial
   const loadRide = useCallback(async () => {
@@ -182,7 +192,7 @@ export default function DriverHome({ user }: { user: ApiUser }) {
     setOffer(null);
   });
 
-  const step = (status: 'DRIVER_ARRIVING' | 'WAITING_FOR_OTP' | 'COMPLETED') => ride && act(async () => {
+  const step = (status: 'DRIVER_ARRIVING' | 'WAITING_FOR_OTP') => ride && act(async () => {
     const r = await DriverApi.setStatus(ride.id, status);
     if (r.status === 'COMPLETED') {
       setRide(null);
@@ -196,10 +206,24 @@ export default function DriverHome({ user }: { user: ApiUser }) {
     setOtp('');
   });
 
+  const verifyDelivery = () => ride && act(async () => {
+    if (otp.length !== 4) throw new Error('El código tiene 4 dígitos.');
+    const r = await DriverApi.verifyDeliveryOtp(ride.id, otp);
+    setOtp('');
+    setRide(null);
+    setDone(r);
+  });
+
   const cancel = () => ride && act(async () => {
     if (!window.confirm('¿Cancelar este pedido? Puede contar como penalidad.')) return;
     await RidesApi.cancel(ride.id, 'Cancelado por el motorizado');
     setRide(null);
+  });
+
+  const requestCx = () => ride && act(async () => {
+    const reason = window.prompt('Explica brevemente el motivo para soporte:') || undefined;
+    await RidesApi.requestCancellationReview(ride.id, reason);
+    setCxRequested(true);
   });
 
   // ------------------------------------------------------------ Vista
@@ -258,6 +282,7 @@ export default function DriverHome({ user }: { user: ApiUser }) {
           {ride.status === 'DRIVER_ARRIVING' && <PrimaryButton busy={busy} onClick={() => step('WAITING_FOR_OTP')}>Llegué al recojo</PrimaryButton>}
           {ride.status === 'WAITING_FOR_OTP' && (
             <div className="space-y-3">
+              <WaitTimer rideId={ride.id} active={ride.status === 'WAITING_FOR_OTP'} />
               <p className="text-xs text-gray-400">Pide al cliente su código de 4 dígitos para iniciar.</p>
               <input
                 value={otp}
@@ -266,13 +291,38 @@ export default function DriverHome({ user }: { user: ApiUser }) {
                 placeholder="• • • •"
                 className="w-full text-center text-3xl tracking-[0.6em] bg-white/5 border border-white/10 rounded-xl py-3 outline-none focus:border-[#39FF14]/60"
               />
+              <EvidenceUpload rideId={ride.id} stage="PICKUP" label="Foto del recojo" />
               <PrimaryButton busy={busy} onClick={verify}>Validar código e iniciar</PrimaryButton>
             </div>
           )}
-          {ride.status === 'IN_PROGRESS' && <PrimaryButton busy={busy} onClick={() => step('COMPLETED')}>Pedido entregado</PrimaryButton>}
+          {ride.status === 'IN_PROGRESS' && (
+            <div className="space-y-3">
+              <EvidenceUpload rideId={ride.id} stage="DELIVERY" label="Foto de la entrega" />
+              <p className="text-xs text-gray-400">Pide al cliente su código de entrega (distinto del de recojo) para finalizar.</p>
+              <input
+                value={otp}
+                onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                inputMode="numeric"
+                placeholder="• • • •"
+                className="w-full text-center text-3xl tracking-[0.6em] bg-white/5 border border-white/10 rounded-xl py-3 outline-none focus:border-[#39FF14]/60"
+              />
+              <PrimaryButton busy={busy} onClick={verifyDelivery}>Validar código y finalizar</PrimaryButton>
+              {cxRequested ? (
+                <p className="text-[10px] font-mono uppercase text-yellow-500 text-center">Solicitud enviada a soporte, en revisión</p>
+              ) : (
+                <GhostButton disabled={busy} onClick={requestCx}>Pedir cancelación a soporte</GhostButton>
+              )}
+            </div>
+          )}
           {ride.status !== 'IN_PROGRESS' && <GhostButton disabled={busy} onClick={cancel}>Cancelar pedido</GhostButton>}
           <ErrorText text={error} />
         </Card>
+        <DestinationChangePanel
+          rideId={ride.id}
+          myUserId={user.id}
+          active={['DRIVER_ASSIGNED', 'DRIVER_ARRIVING', 'WAITING_FOR_OTP', 'IN_PROGRESS'].includes(ride.status)}
+        />
+        <RideChatSos rideId={ride.id} myUserId={user.id} fallbackLat={ride.origin.lat} fallbackLng={ride.origin.lng} />
       </div>
     );
   }

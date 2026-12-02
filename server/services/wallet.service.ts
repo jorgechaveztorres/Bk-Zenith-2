@@ -109,14 +109,17 @@ export class WalletService {
    * Se llama dentro de la misma transacción al completar un pedido.
    * Cobra la comisión de la plataforma (0% en los días gratis) como deuda del motorizado.
    */
-  static async chargeRideCommission(conn: PoolConnection, rideId: string, driverId: string, grossAmount: number): Promise<void> {
+  static async chargeRideCommission(conn: PoolConnection, rideId: string, driverId: string, grossAmount: number, orderType?: string): Promise<void> {
     await conn.execute('INSERT IGNORE INTO wallets (driver_id) VALUES (?)', [driverId]);
 
     const freeUntil = await WalletService.freePeriodEnd(conn, driverId);
     const inFreePeriod = Boolean(freeUntil && freeUntil.getTime() > Date.now());
     if (inFreePeriod) return; // sin comisión durante los días gratis
 
-    const rate = await getNumberSetting('platform_commission_rate', 0.10);
+    // Misma lógica de siempre: solo cambia qué tasa de comisión se usa según el tipo de pedido.
+    const rate = orderType === 'TAXI'
+      ? await getNumberSetting('taxi_commission', 0.10)
+      : await getNumberSetting('platform_commission_rate', 0.10);
     const minAmount = await getNumberSetting('commission_min_amount', 0.50);
     const commission = money(Math.max(grossAmount * rate, minAmount));
     if (commission <= 0) return;

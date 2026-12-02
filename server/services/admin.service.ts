@@ -8,6 +8,7 @@ import { getPool } from '../config/mysql';
 import { HttpError } from './http-error';
 
 export type DriverReviewStatus = 'PENDING' | 'UNDER_REVIEW' | 'APPROVED' | 'REJECTED' | 'SUSPENDED';
+export type VehicleCategory = 'MOTO' | 'AUTO';
 
 export interface DriverApplicationView {
   userId: string;
@@ -79,11 +80,18 @@ const audit = async (adminId: string, action: string, targetId: string, details:
 };
 
 export class AdminService {
-  static async listDrivers(status?: DriverReviewStatus): Promise<DriverApplicationView[]> {
+  /** vehicleCategory filtra la flota (MOTO/AUTO) sin tocar el resto del listado. */
+  static async listDrivers(status?: DriverReviewStatus, vehicleCategory?: VehicleCategory): Promise<DriverApplicationView[]> {
     const pool = getPool();
-    const [rows] = status
-      ? await pool.query<RowDataPacket[]>(`${SELECT} WHERE p.status = ? ORDER BY p.created_at ASC`, [status])
-      : await pool.query<RowDataPacket[]>(`${SELECT} ORDER BY FIELD(p.status,'UNDER_REVIEW','PENDING','APPROVED','SUSPENDED','REJECTED'), p.created_at ASC`);
+    const conditions: string[] = [];
+    const params: unknown[] = [];
+    if (status) { conditions.push('p.status = ?'); params.push(status); }
+    if (vehicleCategory) { conditions.push('p.vehicle_category = ?'); params.push(vehicleCategory); }
+    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+    const order = status || vehicleCategory
+      ? 'ORDER BY p.created_at ASC'
+      : `ORDER BY FIELD(p.status,'UNDER_REVIEW','PENDING','APPROVED','SUSPENDED','REJECTED'), p.created_at ASC`;
+    const [rows] = await pool.query<RowDataPacket[]>(`${SELECT} ${where} ${order}`, params);
     return rows.map(toView);
   }
 
@@ -111,5 +119,11 @@ export class AdminService {
     await audit(adminId, 'DRIVER_REJECTED', driverId, { reason: cleanReason });
     const [rows] = await pool.query<RowDataPacket[]>(`${SELECT} WHERE p.user_id = ?`, [driverId]);
     return toView(rows[0]);
+  }
+
+  /** IDs de cuentas admin (users.is_admin = 1). Reutilizado para avisar al panel de soporte: SOS, escalamientos. */
+  static async listAdminIds(): Promise<string[]> {
+    const [rows] = await getPool().query<RowDataPacket[]>('SELECT id FROM users WHERE is_admin = 1');
+    return rows.map((r) => String(r.id));
   }
 }

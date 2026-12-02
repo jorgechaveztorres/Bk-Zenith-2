@@ -11,6 +11,7 @@ import type { RowDataPacket } from 'mysql2/promise';
 import { getPool } from '../config/mysql';
 import { HttpError } from './http-error';
 import { onRealtime, type RealtimeEvent } from '../realtime/bus';
+import { isOnline } from '../realtime/presence';
 
 export interface PushSubscriptionInput {
   endpoint: string;
@@ -59,6 +60,10 @@ export const PushService = {
   /** Manda el aviso a todos los celulares suscritos de ese usuario (mejor esfuerzo). */
   async sendToUser(userId: string, payload: { title: string; body: string; data?: Record<string, unknown> }): Promise<void> {
     if (!ensureConfigured()) return; // sin claves VAPID configuradas: no hay push, la app sigue por WebSocket/consulta.
+    // Si el usuario ya tiene una conexión WebSocket activa, RealtimeHub le entrega el mismo
+    // aviso al instante por ese canal: evita el push duplicado (WebSocket sigue siendo el
+    // mecanismo principal; el push es el respaldo para app cerrada/en segundo plano).
+    if (isOnline(userId)) return;
     const [rows] = await getPool().query<RowDataPacket[]>(
       'SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = ?', [userId]
     );
@@ -99,10 +104,21 @@ const describe = (event: RealtimeEvent): { title: string; body: string } | null 
       const body = labels[event.status];
       return body ? { title: 'ZÉNITH', body } : null;
     }
+    case 'chat':
+      return { title: 'Nuevo mensaje', body: 'Tienes un mensaje nuevo en tu pedido.' };
+    case 'sos':
+      return { title: 'Alerta SOS', body: 'Se reportó una emergencia. Revisa el panel de soporte.' };
+    case 'wait_escalation':
+      return { title: 'Espera vencida', body: 'Un cliente lleva demasiado tiempo esperando. Revisa el panel de soporte.' };
+    case 'scheduled_no_driver':
+      return { title: 'No pudimos asignar un conductor', body: 'Reprograma, pide uno inmediato o cancela sin costo.' };
     default:
       return null;
   }
 };
+
+/** Expuesto solo para pruebas (mismo patrón que logger.service.ts#_redactForTest). */
+export const _describeForTest = describe;
 
 /** Se conecta una sola vez al bus de avisos; cada servicio sigue avisando igual que antes. */
 onRealtime((userId, event) => {

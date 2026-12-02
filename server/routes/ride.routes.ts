@@ -2,6 +2,11 @@ import { Router, Request, Response } from 'express';
 import { requireSession, requireAppRole, SessionRequest } from '../middlewares/session.middleware';
 import { RideService } from '../services/ride.service';
 import { DriverService } from '../services/driver.service';
+import { CancellationService } from '../services/cancellation.service';
+import { ChatService } from '../services/chat.service';
+import { SosService } from '../services/sos.service';
+import { WaitEscalationService } from '../services/wait-escalation.service';
+import { TrackingService } from '../services/tracking.service';
 import { HttpError } from '../services/http-error';
 import type { ServerQuoteResult } from '../services/pricing.service';
 
@@ -66,6 +71,10 @@ router.post('/:rideId/verify-otp', requireAppRole(['driver']), handle(async (req
   ride: await RideService.verifyOtp(req.params.rideId, uid(req), req.body?.code),
 })));
 
+router.post('/:rideId/verify-delivery-otp', requireAppRole(['driver']), handle(async (req) => ({
+  ride: await RideService.verifyDeliveryOtp(req.params.rideId, uid(req), req.body?.code),
+})));
+
 // ---------------------------------------------------------------- Ambos
 router.get('/:rideId', handle(async (req) => ({ ride: await RideService.getRide(req.params.rideId, uid(req), isAdmin(req)) })));
 
@@ -73,8 +82,41 @@ router.post('/:rideId/cancel', handle(async (req) => ({
   ride: await RideService.cancelRide(req.params.rideId, uid(req), req.body?.reason),
 })));
 
+// Pedido ya recogido (IN_PROGRESS): no se puede cancelar directo (ver cancelRide), se
+// pide revisión a soporte. Lo resuelve el panel admin (POST /admin/cancellation-requests/:id/resolve).
+router.post('/:rideId/request-cancellation-review', handle(async (req) => ({
+  request: await CancellationService.request(req.params.rideId, uid(req), req.body?.reason),
+}), 201));
+
 router.post('/:rideId/rate', requireAppRole(['passenger', 'driver']), handle(async (req) => ({
   ride: await RideService.rateRide(req.params.rideId, uid(req), req.body?.rating, req.body?.feedback),
 })));
+
+// --------------------------------------------------------- Chat del pedido
+router.get('/:rideId/chat/messages', requireAppRole(['passenger', 'driver']), handle(async (req) =>
+  ChatService.list(req.params.rideId, uid(req), false)
+));
+
+router.post('/:rideId/chat/messages', requireAppRole(['passenger', 'driver']), handle(async (req) => ({
+  message: await ChatService.send(req.params.rideId, uid(req), req.body?.message, req.body?.idempotencyKey),
+}), 201));
+
+// --------------------------------------------------------- Espera en el recojo (10 min)
+router.get('/:rideId/wait-status', requireAppRole(['passenger', 'driver']), handle(async (req) =>
+  WaitEscalationService.status(req.params.rideId, uid(req))
+));
+
+// --------------------------------------------- Sincronización tras reconexión
+router.get('/:rideId/sync', requireAppRole(['passenger', 'driver']), handle(async (req) =>
+  TrackingService.getSyncSnapshot(req.params.rideId, uid(req))
+));
+
+// --------------------------------------------------------- SOS / emergencia
+router.post('/sos', requireAppRole(['passenger', 'driver']), handle(async (req) => ({
+  event: await SosService.report(
+    uid(req), req.body?.rideId, req.body?.emergencyType,
+    req.body?.lat, req.body?.lng, req.body?.address, req.body?.comment, req.body?.idempotencyKey,
+  ),
+}), 201));
 
 export default router;
