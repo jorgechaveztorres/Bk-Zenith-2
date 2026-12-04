@@ -1,5 +1,4 @@
 import React from 'react';
-import { Loader2 } from 'lucide-react';
 import type { ApiRideStatus } from '../../api/types';
 
 export const soles = (n: number) => `S/ ${n.toFixed(2)}`;
@@ -22,7 +21,7 @@ export const PAYMENT_LABEL: Record<string, string> = {
 };
 
 export function Card({ children, className = '' }: { children: React.ReactNode; className?: string }) {
-  return <div className={`hud-card p-5 border border-white/10 rounded-2xl space-y-4 ${className}`}>{children}</div>;
+  return <div className={`zn-card flex flex-col gap-4 ${className}`}>{children}</div>;
 }
 
 export function PrimaryButton({
@@ -32,9 +31,9 @@ export function PrimaryButton({
     <button
       {...props}
       disabled={busy || props.disabled}
-      className={`w-full bg-[#39FF14] hover:bg-[#32e012] disabled:opacity-50 text-black py-3.5 rounded-xl font-mono text-sm font-black uppercase tracking-wider flex items-center justify-center gap-2 ${className}`}
+      className={`zn-btn-primary w-full gap-2 ${className}`}
     >
-      {busy && <Loader2 size={16} className="animate-spin" />}
+      {busy && <span className="material-symbols-outlined text-[18px] animate-spin" aria-hidden="true">progress_activity</span>}
       {children}
     </button>
   );
@@ -44,7 +43,7 @@ export function GhostButton({ children, className = '', ...props }: React.Button
   return (
     <button
       {...props}
-      className={`w-full bg-white/5 hover:bg-white/10 disabled:opacity-50 border border-white/10 text-gray-200 py-3 rounded-xl font-mono text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-2 ${className}`}
+      className={`zn-btn-outline w-full gap-2 text-sm ${className}`}
     >
       {children}
     </button>
@@ -52,14 +51,14 @@ export function GhostButton({ children, className = '', ...props }: React.Button
 }
 
 export function ErrorText({ text }: { text: string }) {
-  return text ? <p className="text-xs text-red-400 font-mono">{text}</p> : null;
+  return text ? <p className="text-sm text-zenith-error">{text}</p> : null;
 }
 
 export function Row({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div className="flex justify-between gap-4 text-sm">
-      <span className="text-gray-500 font-mono text-xs uppercase">{label}</span>
-      <span className="text-right font-medium">{value}</span>
+      <span className="text-muted-light text-xs uppercase tracking-wide">{label}</span>
+      <span className="text-right font-medium text-on-surface">{value}</span>
     </div>
   );
 }
@@ -67,8 +66,8 @@ export function Row({ label, value }: { label: string; value: React.ReactNode })
 export function PlaceLine({ tag, address }: { tag: string; address: string }) {
   return (
     <div className="flex gap-3 items-start">
-      <span className="text-[10px] font-mono font-black uppercase text-[#39FF14] w-14 shrink-0 pt-0.5">{tag}</span>
-      <span className="text-sm">{address}</span>
+      <span className="text-[10px] font-black uppercase text-primary w-14 shrink-0 pt-0.5">{tag}</span>
+      <span className="text-sm text-on-surface">{address}</span>
     </div>
   );
 }

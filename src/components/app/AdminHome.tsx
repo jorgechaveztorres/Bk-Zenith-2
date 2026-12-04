@@ -13,6 +13,7 @@ import AdminCancellations from './AdminCancellations';
 import AdminSos from './AdminSos';
 import AdminWaitEscalations from './AdminWaitEscalations';
 import AdminAudit from './AdminAudit';
+import AdminRewardRedemptions from './AdminRewardRedemptions';
 
 /** Miniaturas de licencia/vehículo: solo pide las fotos si realmente existen. */
 function DriverPhotoThumbs({ driverId, hasLicense, hasVehicle }: { driverId: string; hasLicense: boolean; hasVehicle: boolean }) {
@@ -33,20 +34,20 @@ function DriverPhotoThumbs({ driverId, hasLicense, hasVehicle }: { driverId: str
   }, [driverId, hasLicense, hasVehicle]);
 
   if (!hasLicense && !hasVehicle) {
-    return <p className="text-xs text-gray-500 flex items-center gap-1.5"><ImageOff size={13} />Todavía no sube sus fotos.</p>;
+    return <p className="text-xs text-muted-light flex items-center gap-1.5"><ImageOff size={13} />Todavía no sube sus fotos.</p>;
   }
   return (
     <div className="grid grid-cols-2 gap-2">
       {hasLicense && (
         <div>
-          <p className="text-[10px] text-gray-500 font-mono uppercase mb-1">Licencia</p>
-          {urls.license ? <img src={urls.license} alt="Licencia" className="w-full h-24 object-cover rounded-lg border border-white/10" /> : <div className="w-full h-24 rounded-lg border border-white/10 animate-pulse bg-white/5" />}
+          <p className="text-[10px] text-muted-light uppercase mb-1">Licencia</p>
+          {urls.license ? <img src={urls.license} alt="Licencia" className="w-full h-24 object-cover rounded-zn-sm border border-outline" /> : <div className="w-full h-24 rounded-zn-sm border border-outline animate-pulse bg-surface-warm" />}
         </div>
       )}
       {hasVehicle && (
         <div>
-          <p className="text-[10px] text-gray-500 font-mono uppercase mb-1">Vehículo</p>
-          {urls.vehicle ? <img src={urls.vehicle} alt="Vehículo" className="w-full h-24 object-cover rounded-lg border border-white/10" /> : <div className="w-full h-24 rounded-lg border border-white/10 animate-pulse bg-white/5" />}
+          <p className="text-[10px] text-muted-light uppercase mb-1">Vehículo</p>
+          {urls.vehicle ? <img src={urls.vehicle} alt="Vehículo" className="w-full h-24 object-cover rounded-zn-sm border border-outline" /> : <div className="w-full h-24 rounded-zn-sm border border-outline animate-pulse bg-surface-warm" />}
         </div>
       )}
     </div>
@@ -62,7 +63,7 @@ const TABS: { key: DriverReviewStatus; label: string }[] = [
 ];
 
 export default function AdminHome() {
-  const [section, setSection] = useState<'drivers' | 'topups' | 'cancellations' | 'sos' | 'wait' | 'audit'>('drivers');
+  const [section, setSection] = useState<'drivers' | 'topups' | 'cancellations' | 'sos' | 'wait' | 'audit' | 'rewards'>('drivers');
   const [tab, setTab] = useState<DriverReviewStatus>('PENDING');
   const [drivers, setDrivers] = useState<ApiDriverApplication[]>([]);
   const [loading, setLoading] = useState(true);
@@ -113,67 +114,74 @@ export default function AdminHome() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-2 text-[#39FF14]">
+      <div className="flex items-center gap-2 text-on-primary">
         <ShieldCheck size={22} />
-        <h2 className="text-lg font-black uppercase italic">Panel admin</h2>
+        <h2 className="text-lg font-bold">Panel admin</h2>
       </div>
 
-      <div className="grid grid-cols-3 gap-1 text-[9px] font-mono uppercase font-bold">
+      <div className="grid grid-cols-3 gap-1 text-[9px] uppercase font-bold">
         <button
           type="button"
           onClick={() => setSection('drivers')}
-          className={`py-2 rounded-lg border ${section === 'drivers' ? 'border-[#39FF14] text-[#39FF14] bg-[#39FF14]/10' : 'border-white/10 text-gray-400'}`}
+          className={`py-2 rounded-zn-sm border ${section === 'drivers' ? 'border-primary text-primary bg-surface' : 'border-outline text-on-primary/70'}`}
         >
           Motorizados
         </button>
         <button
           type="button"
           onClick={() => setSection('topups')}
-          className={`py-2 rounded-lg border flex items-center justify-center gap-1.5 ${section === 'topups' ? 'border-[#39FF14] text-[#39FF14] bg-[#39FF14]/10' : 'border-white/10 text-gray-400'}`}
+          className={`py-2 rounded-zn-sm border flex items-center justify-center gap-1.5 ${section === 'topups' ? 'border-primary text-primary bg-surface' : 'border-outline text-on-primary/70'}`}
         >
           <Wallet size={12} />Recargas
         </button>
         <button
           type="button"
           onClick={() => setSection('cancellations')}
-          className={`py-2 rounded-lg border flex items-center justify-center gap-1.5 ${section === 'cancellations' ? 'border-[#39FF14] text-[#39FF14] bg-[#39FF14]/10' : 'border-white/10 text-gray-400'}`}
+          className={`py-2 rounded-zn-sm border flex items-center justify-center gap-1.5 ${section === 'cancellations' ? 'border-primary text-primary bg-surface' : 'border-outline text-on-primary/70'}`}
         >
           <ShieldAlert size={12} />Cancel.
         </button>
         <button
           type="button"
           onClick={() => setSection('sos')}
-          className={`py-2 rounded-lg border flex items-center justify-center gap-1.5 ${section === 'sos' ? 'border-red-400 text-red-400 bg-red-400/10' : 'border-white/10 text-gray-400'}`}
+          className={`py-2 rounded-zn-sm border flex items-center justify-center gap-1.5 ${section === 'sos' ? 'border-zenith-error text-zenith-error bg-surface' : 'border-outline text-on-primary/70'}`}
         >
           <Siren size={12} />SOS/Chat
         </button>
         <button
           type="button"
           onClick={() => setSection('wait')}
-          className={`py-2 rounded-lg border flex items-center justify-center gap-1.5 ${section === 'wait' ? 'border-yellow-400 text-yellow-400 bg-yellow-400/10' : 'border-white/10 text-gray-400'}`}
+          className={`py-2 rounded-zn-sm border flex items-center justify-center gap-1.5 ${section === 'wait' ? 'border-[#B8860B] text-[#B8860B] bg-surface' : 'border-outline text-on-primary/70'}`}
         >
           <Clock size={12} />Espera
         </button>
         <button
           type="button"
           onClick={() => setSection('audit')}
-          className={`py-2 rounded-lg border flex items-center justify-center gap-1.5 ${section === 'audit' ? 'border-yellow-400 text-yellow-400 bg-yellow-400/10' : 'border-white/10 text-gray-400'}`}
+          className={`py-2 rounded-zn-sm border flex items-center justify-center gap-1.5 ${section === 'audit' ? 'border-[#B8860B] text-[#B8860B] bg-surface' : 'border-outline text-on-primary/70'}`}
         >
           <ListChecks size={12} />Auditoría
+        </button>
+        <button
+          type="button"
+          onClick={() => setSection('rewards')}
+          className={`py-2 rounded-zn-sm border flex items-center justify-center gap-1.5 ${section === 'rewards' ? 'border-primary text-primary bg-surface' : 'border-outline text-on-primary/70'}`}
+        >
+          <Star size={12} />Canjes
         </button>
       </div>
 
       {section === 'topups' ? <AdminTopups /> : section === 'cancellations' ? <AdminCancellations />
         : section === 'sos' ? <AdminSos /> : section === 'wait' ? <AdminWaitEscalations />
-        : section === 'audit' ? <AdminAudit /> : (
+        : section === 'audit' ? <AdminAudit /> : section === 'rewards' ? <AdminRewardRedemptions /> : (
       <>
-      <div className="grid grid-cols-5 gap-1 text-[9px] font-mono uppercase font-bold">
+      <div className="grid grid-cols-5 gap-1 text-[9px] uppercase font-bold">
         {TABS.map((t) => (
           <button
             key={t.key}
             type="button"
             onClick={() => setTab(t.key)}
-            className={`py-2 rounded-lg border ${tab === t.key ? 'border-[#39FF14] text-[#39FF14] bg-[#39FF14]/10' : 'border-white/10 text-gray-400'}`}
+            className={`py-2 rounded-zn-sm border ${tab === t.key ? 'border-primary text-primary bg-surface' : 'border-outline text-on-primary/70'}`}
           >
             {t.label}
           </button>
@@ -183,9 +191,9 @@ export default function AdminHome() {
       <ErrorText text={error} />
 
       {loading ? (
-        <p className="text-sm text-gray-500 font-mono">Cargando…</p>
+        <p className="text-sm text-on-primary/70">Cargando…</p>
       ) : drivers.length === 0 ? (
-        <Card><p className="text-sm text-gray-400 text-center">No hay motorizados en este estado.</p></Card>
+        <Card><p className="text-sm text-muted-light text-center">No hay motorizados en este estado.</p></Card>
       ) : (
         <div className="space-y-3">
           {drivers.map((d) => (
@@ -193,20 +201,20 @@ export default function AdminHome() {
               <Card>
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="font-bold text-sm truncate">{d.fullName}</p>
+                    <p className="font-bold text-sm truncate text-on-surface">{d.fullName}</p>
                     {d.phone && (
-                      <a href={`tel:${d.phone}`} className="text-xs text-gray-400 inline-flex items-center gap-1 hover:text-[#39FF14]">
+                      <a href={`tel:${d.phone}`} className="text-xs text-muted-light inline-flex items-center gap-1 hover:text-primary">
                         <Phone size={11} />{d.phone}
                       </a>
                     )}
                   </div>
-                  {d.isBlocked && <span className="text-[10px] font-mono uppercase text-red-400 border border-red-400/40 rounded-lg px-2 py-1 shrink-0">Bloqueado</span>}
+                  {d.isBlocked && <span className="text-[10px] uppercase text-zenith-error border border-zenith-error/40 rounded-zn-sm px-2 py-1 shrink-0">Bloqueado</span>}
                 </div>
 
                 {d.status === 'APPROVED' && (
                   <Row label="Calificación" value={
                     <span className="inline-flex items-center gap-1">
-                      <Star size={13} className="text-[#39FF14] fill-[#39FF14]" /> {d.rating.toFixed(2)}
+                      <Star size={13} className="text-primary fill-primary" /> {d.rating.toFixed(2)}
                     </span>
                   } />
                 )}
@@ -220,14 +228,14 @@ export default function AdminHome() {
                 {d.vehicle.plate && <Row label="Placa" value={d.vehicle.plate} />}
                 {d.licenseNumber && <Row label="Licencia" value={`${d.licenseNumber}${d.licenseExpiry ? ` · vence ${new Date(d.licenseExpiry).toLocaleDateString('es-PE')}` : ''}`} />}
                 {!d.vehicle.plate && !d.licenseNumber && (
-                  <p className="text-xs text-gray-500">Sin datos de vehículo/licencia registrados todavía.</p>
+                  <p className="text-xs text-muted-light">Sin datos de vehículo/licencia registrados todavía.</p>
                 )}
                 <Row label="Solicitó" value={new Date(d.createdAt).toLocaleDateString('es-PE', { day: '2-digit', month: 'short', year: 'numeric' })} />
                 {(d.status === 'PENDING' || d.status === 'UNDER_REVIEW') && (
                   <DriverPhotoThumbs driverId={d.userId} hasLicense={d.hasLicensePhoto} hasVehicle={d.hasVehiclePhoto} />
                 )}
                 {d.status === 'REJECTED' && d.rejectionReason && (
-                  <p className="text-xs text-red-400 font-mono">Motivo del rechazo: {d.rejectionReason}</p>
+                  <p className="text-xs text-zenith-error">Motivo del rechazo: {d.rejectionReason}</p>
                 )}
 
                 {(d.status === 'PENDING' || d.status === 'UNDER_REVIEW') && (
@@ -235,7 +243,7 @@ export default function AdminHome() {
                     <div className="space-y-2">
                       <input
                         autoFocus
-                        className="w-full bg-white/5 border border-red-400/40 focus:border-red-400 rounded-xl px-3 py-2.5 text-sm outline-none"
+                        className="w-full bg-surface-warm border border-zenith-error/40 focus:border-zenith-error rounded-zn-md px-3 py-2.5 text-sm outline-none text-on-surface-warm"
                         placeholder="Motivo del rechazo (ej. licencia vencida)"
                         value={reason}
                         onChange={(e) => setReason(e.target.value)}
@@ -243,7 +251,7 @@ export default function AdminHome() {
                       />
                       <div className="grid grid-cols-2 gap-2">
                         <GhostButton onClick={() => { setRejecting(null); setReason(''); }}>Cancelar</GhostButton>
-                        <PrimaryButton busy={busyId === d.userId} className="!bg-red-500 hover:!bg-red-600" onClick={() => confirmReject(d.userId)}>
+                        <PrimaryButton busy={busyId === d.userId} className="!bg-zenith-error" onClick={() => confirmReject(d.userId)}>
                           Confirmar rechazo
                         </PrimaryButton>
                       </div>

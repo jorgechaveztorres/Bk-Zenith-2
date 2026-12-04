@@ -3,7 +3,6 @@
  * Sesión propia (celular + clave) -> pantalla de cliente o de motorizado según el rol.
  */
 import React, { useEffect, useState } from 'react';
-import { LogOut, Car, User as UserIcon, Store, ShieldCheck, Wallet, FileText, History, ArrowLeftRight } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { AuthApi } from './api/endpoints';
 import { ApiError, getSessionUser, hasSession, onSessionChange } from './api/http';
@@ -17,9 +16,14 @@ import AdminHome from './components/app/AdminHome';
 import WalletHome from './components/app/WalletHome';
 import MyDocuments from './components/app/MyDocuments';
 import OrderHistory from './components/app/OrderHistory';
+import DriverRewards from './components/app/DriverRewards';
+import DriverTips from './components/app/DriverTips';
+import PassengerReputation from './components/app/PassengerReputation';
+import EntrepreneurProfile from './components/app/EntrepreneurProfile';
+import MyRoutes from './components/app/MyRoutes';
 import { enablePushNotifications, disablePushNotifications } from './push';
 
-type View = 'home' | 'restaurant' | 'admin' | 'wallet' | 'documents' | 'history';
+type View = 'home' | 'restaurant' | 'admin' | 'wallet' | 'documents' | 'history' | 'rewards' | 'tips' | 'reputation' | 'entrepreneur' | 'routes';
 
 export default function App() {
   const [user, setUser] = useState<ApiUser | null>(getSessionUser());
@@ -70,8 +74,8 @@ export default function App() {
 
   if (checking) {
     return (
-      <div className="min-h-screen bg-[#050505] flex items-center justify-center">
-        <div className="w-12 h-12 border-2 border-[#39FF14] border-t-transparent rounded-full animate-spin" />
+      <div className="min-h-screen bg-primary flex items-center justify-center">
+        <div className="w-12 h-12 border-2 border-secondary border-t-transparent rounded-full animate-spin" />
       </div>
     );
   }
@@ -94,95 +98,123 @@ export default function App() {
     }
   };
 
+  const navItem = (
+    target: View,
+    icon: string,
+    label: string,
+    options?: { hidden?: boolean },
+  ) => {
+    if (options?.hidden) return null;
+    const active = view === target;
+    return (
+      <button
+        type="button"
+        onClick={() => setView(target)}
+        aria-current={active ? 'page' : undefined}
+        className={`flex flex-col items-center justify-center gap-1 py-1 ${active ? 'text-secondary' : 'text-on-surface-deep/70 hover:text-on-surface-deep'}`}
+      >
+        <span className="material-symbols-outlined text-[22px]" aria-hidden="true">{icon}</span>
+        <span className="text-[11px] font-medium leading-none">{label}</span>
+      </button>
+    );
+  };
+
   return (
-    <div className="min-h-screen bg-[#050505] text-white font-sans overflow-x-hidden">
-      <header className="fixed top-0 left-0 right-0 z-[1000] bg-[#050505]/85 backdrop-blur-xl border-b border-white/5">
-        <div className="max-w-xl mx-auto px-5 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 bg-[#39FF14] rounded-sm flex items-center justify-center">
-              <Car size={20} className="text-black" />
-            </div>
-            <span className="font-black text-xl tracking-[0.2em] uppercase italic">Zénith</span>
+    <div className="min-h-screen bg-primary text-on-primary font-sans overflow-x-hidden flex flex-col">
+      <header className="sticky top-0 z-[1000] bg-primary/95 backdrop-blur-xl border-b border-primary-soft">
+        <div className="max-w-xl mx-auto px-5 h-16 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <svg width="26" height="20" viewBox="0 0 36 28" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+              <path d="M5 7H22L8 21H26" stroke="#FFFFFF" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+              <path d="M13 21L29 5M29 5H23M29 5V11" stroke="#EFE6C8" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            <span className="font-bold text-lg tracking-tight">ZÉNITH</span>
           </div>
           {user && (
-            <div className="flex items-center gap-3">
-              <div className="text-right leading-tight">
-                <p className="text-[9px] font-mono text-[#39FF14] uppercase tracking-widest flex items-center justify-end gap-1">
-                  {isDriver ? <Car size={10} /> : <UserIcon size={10} />}
-                  {isDriver ? 'Motorizado' : 'Cliente'}
-                </p>
-                <p className="text-sm font-bold truncate max-w-[140px]">{user.fullName}</p>
-              </div>
+            <div className="flex items-center gap-2">
+              <span className="hidden sm:block text-sm font-semibold truncate max-w-[140px] text-right">{user.fullName}</span>
               <button
                 onClick={handleSwitchRole}
                 disabled={switchingRole}
-                className="p-2.5 bg-white/5 hover:bg-[#39FF14]/10 hover:text-[#39FF14] rounded-xl border border-white/10 disabled:opacity-50"
+                className="zn-btn-icon disabled:opacity-50"
                 aria-label="Cambiar de rol"
                 title={isDriver ? 'Cambiar a modo Cliente' : 'Cambiar a modo Motorizado'}
               >
-                <ArrowLeftRight size={16} />
+                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">swap_horiz</span>
               </button>
               <button
-                onClick={() => setView((v) => (v === 'history' ? 'home' : 'history'))}
-                className={`p-2.5 rounded-xl border ${view === 'history' ? 'bg-[#39FF14]/10 border-[#39FF14] text-[#39FF14]' : 'bg-white/5 border-white/10 hover:border-white/20'}`}
-                aria-label="Historial de pedidos"
-                title="Historial de pedidos"
+                onClick={() => setView((v) => (v === 'routes' ? 'home' : 'routes'))}
+                className={`zn-btn-icon ${view === 'routes' ? 'bg-secondary text-on-secondary' : ''}`}
+                aria-label="Ruta ZÉNITH"
+                title="Ruta ZÉNITH"
               >
-                <History size={16} />
-              </button>
-              <button
-                onClick={() => setView((v) => (v === 'restaurant' ? 'home' : 'restaurant'))}
-                className={`p-2.5 rounded-xl border ${view === 'restaurant' ? 'bg-[#39FF14]/10 border-[#39FF14] text-[#39FF14]' : 'bg-white/5 border-white/10 hover:border-white/20'}`}
-                aria-label="Mi restaurante"
-                title="Mi restaurante"
-              >
-                <Store size={16} />
+                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">route</span>
               </button>
               {isDriver && (
                 <button
-                  onClick={() => setView((v) => (v === 'documents' ? 'home' : 'documents'))}
-                  className={`p-2.5 rounded-xl border ${view === 'documents' ? 'bg-[#39FF14]/10 border-[#39FF14] text-[#39FF14]' : 'bg-white/5 border-white/10 hover:border-white/20'}`}
-                  aria-label="Mis documentos"
-                  title="Mis documentos"
+                  onClick={() => setView((v) => (v === 'rewards' ? 'home' : 'rewards'))}
+                  className={`zn-btn-icon ${view === 'rewards' ? 'bg-secondary text-on-secondary' : ''}`}
+                  aria-label="Mis recompensas"
+                  title="Mis recompensas"
                 >
-                  <FileText size={16} />
+                  <span className="material-symbols-outlined text-[20px]" aria-hidden="true">emoji_events</span>
                 </button>
               )}
               {isDriver && (
                 <button
-                  onClick={() => setView((v) => (v === 'wallet' ? 'home' : 'wallet'))}
-                  className={`p-2.5 rounded-xl border ${view === 'wallet' ? 'bg-[#39FF14]/10 border-[#39FF14] text-[#39FF14]' : 'bg-white/5 border-white/10 hover:border-white/20'}`}
-                  aria-label="Mi billetera"
-                  title="Mi billetera"
+                  onClick={() => setView((v) => (v === 'tips' ? 'home' : 'tips'))}
+                  className={`zn-btn-icon ${view === 'tips' ? 'bg-secondary text-on-secondary' : ''}`}
+                  aria-label="Mis propinas"
+                  title="Mis propinas"
                 >
-                  <Wallet size={16} />
+                  <span className="material-symbols-outlined text-[20px]" aria-hidden="true">volunteer_activism</span>
+                </button>
+              )}
+              {!isDriver && (
+                <button
+                  onClick={() => setView((v) => (v === 'reputation' ? 'home' : 'reputation'))}
+                  className={`zn-btn-icon ${view === 'reputation' ? 'bg-secondary text-on-secondary' : ''}`}
+                  aria-label="Mi reputación"
+                  title="Mi reputación"
+                >
+                  <span className="material-symbols-outlined text-[20px]" aria-hidden="true">star</span>
+                </button>
+              )}
+              {!isDriver && (
+                <button
+                  onClick={() => setView((v) => (v === 'entrepreneur' ? 'home' : 'entrepreneur'))}
+                  className={`zn-btn-icon ${view === 'entrepreneur' ? 'bg-secondary text-on-secondary' : ''}`}
+                  aria-label="Mi QR de cobro"
+                  title="Mi QR de cobro (Envío Emprendedor)"
+                >
+                  <span className="material-symbols-outlined text-[20px]" aria-hidden="true">storefront</span>
                 </button>
               )}
               {user.isAdmin && (
                 <button
                   onClick={() => setView((v) => (v === 'admin' ? 'home' : 'admin'))}
-                  className={`p-2.5 rounded-xl border ${view === 'admin' ? 'bg-[#39FF14]/10 border-[#39FF14] text-[#39FF14]' : 'bg-white/5 border-white/10 hover:border-white/20'}`}
+                  className={`zn-btn-icon ${view === 'admin' ? 'bg-secondary text-on-secondary' : ''}`}
                   aria-label="Panel admin"
                   title="Panel admin"
                 >
-                  <ShieldCheck size={16} />
+                  <span className="material-symbols-outlined text-[20px]" aria-hidden="true">admin_panel_settings</span>
                 </button>
               )}
               <button
                 onClick={() => {
                   if (window.confirm('¿Cerrar sesión?')) void AuthApi.logout();
                 }}
-                className="p-2.5 bg-white/5 hover:bg-red-500/20 hover:text-red-500 rounded-xl border border-white/10"
+                className="zn-btn-icon hover:bg-zenith-error/80"
                 aria-label="Cerrar sesión"
               >
-                <LogOut size={16} />
+                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">logout</span>
               </button>
             </div>
           )}
         </div>
       </header>
 
-      <main className="max-w-xl mx-auto px-5 pt-24 pb-16">
+      <main className="flex-1 max-w-xl w-full mx-auto px-5 pt-5 pb-28">
         <AnimatePresence mode="wait">
           <motion.div
             key={user ? `${user.id}-${user.role}-${view}` : 'auth'}
@@ -202,6 +234,16 @@ export default function App() {
               <WalletHome />
             ) : view === 'documents' && isDriver ? (
               <MyDocuments />
+            ) : view === 'rewards' && isDriver ? (
+              <DriverRewards />
+            ) : view === 'tips' && isDriver ? (
+              <DriverTips />
+            ) : view === 'reputation' && !isDriver ? (
+              <PassengerReputation />
+            ) : view === 'entrepreneur' && !isDriver ? (
+              <EntrepreneurProfile />
+            ) : view === 'routes' ? (
+              <MyRoutes isDriver={isDriver} />
             ) : isDriver ? (
               <DriverHome user={user} />
             ) : (
@@ -210,6 +252,21 @@ export default function App() {
           </motion.div>
         </AnimatePresence>
       </main>
+
+      {user && (
+        <nav
+          aria-label="Navegación principal"
+          className="fixed bottom-0 left-0 right-0 z-[1000] bg-surface-deep text-on-surface-deep border-t border-primary-soft"
+        >
+          <div className="max-w-xl mx-auto px-5 py-2 flex items-center justify-around gap-1">
+            {navItem('home', 'home', 'Inicio')}
+            {navItem('history', 'history', 'Historial')}
+            {navItem('restaurant', 'storefront', 'Negocio')}
+            {navItem('documents', 'description', 'Documentos', { hidden: !isDriver })}
+            {navItem('wallet', 'account_balance_wallet', 'Billetera', { hidden: !isDriver })}
+          </div>
+        </nav>
+      )}
     </div>
   );
 }

@@ -107,7 +107,7 @@ export default function RideChatSos({ rideId, myUserId, fallbackLat, fallbackLng
         </GhostButton>
         <GhostButton
           type="button"
-          className="!border-red-500/40 !text-red-400"
+          className="!border-zenith-error/40 !text-zenith-error"
           onClick={() => setOpen(open === 'sos' ? null : 'sos')}
         >
           <Siren size={14} />Emergencia
@@ -115,13 +115,13 @@ export default function RideChatSos({ rideId, myUserId, fallbackLat, fallbackLng
       </div>
 
       {open === 'chat' && (
-        <div className="bg-white/5 border border-white/10 rounded-xl p-3 space-y-2">
+        <div className="bg-surface border border-outline rounded-zn-md p-3 space-y-2">
           <div className="max-h-48 overflow-y-auto space-y-1.5">
-            {messages.length === 0 && <p className="text-xs text-gray-500 text-center py-2">Sin mensajes todavía.</p>}
+            {messages.length === 0 && <p className="text-xs text-muted-light text-center py-2">Sin mensajes todavía.</p>}
             {messages.map((m) => (
               <div
                 key={m.id}
-                className={`text-xs rounded-lg px-2.5 py-1.5 max-w-[85%] ${m.senderId === myUserId ? 'ml-auto bg-[#39FF14]/15 text-[#39FF14]' : 'bg-white/10 text-gray-200'}`}
+                className={`text-xs rounded-zn-sm px-2.5 py-1.5 max-w-[85%] ${m.senderId === myUserId ? 'ml-auto bg-primary/15 text-primary' : 'bg-surface-warm text-on-surface-warm'}`}
               >
                 <p>{m.message}</p>
               </div>
@@ -135,19 +135,19 @@ export default function RideChatSos({ rideId, myUserId, fallbackLat, fallbackLng
                 onKeyDown={(e) => { if (e.key === 'Enter') void send(); }}
                 maxLength={1000}
                 placeholder="Escribe un mensaje…"
-                className="flex-1 bg-white/5 border border-white/10 focus:border-[#39FF14]/60 rounded-xl px-3 py-2 text-xs outline-none"
+                className="flex-1 bg-surface-warm border border-outline-warm focus:border-primary rounded-zn-md px-3 py-2 text-xs outline-none text-on-surface-warm placeholder:text-muted-light"
               />
               <button
                 type="button"
                 disabled={busy}
                 onClick={send}
-                className="shrink-0 bg-[#39FF14] disabled:opacity-50 text-black px-3 rounded-xl flex items-center justify-center"
+                className="shrink-0 bg-primary disabled:opacity-50 text-on-primary px-3 rounded-zn-md flex items-center justify-center"
               >
                 <Send size={14} />
               </button>
             </div>
           ) : (
-            <p className="text-[10px] font-mono uppercase text-gray-500 text-center">
+            <p className="text-[10px] uppercase text-muted-light text-center">
               {closesAt ? 'El chat de este pedido ya cerró.' : 'El chat aún no está disponible.'}
             </p>
           )}
@@ -155,22 +155,22 @@ export default function RideChatSos({ rideId, myUserId, fallbackLat, fallbackLng
       )}
 
       {open === 'sos' && (
-        <div className="bg-red-500/10 border border-red-500/30 rounded-xl p-3 space-y-2">
+        <div className="bg-error-container border border-zenith-error/30 rounded-zn-md p-3 space-y-2">
           {sosSent ? (
-            <div className="flex items-start gap-2 text-red-300">
+            <div className="flex items-start gap-2 text-on-error-container">
               <CheckCircle2 size={16} className="shrink-0 mt-0.5" />
               <p className="text-xs">Soporte fue notificado con tu ubicación. Si es un riesgo inmediato, llama también a la Policía (105) o SAMU (106).</p>
             </div>
           ) : (
             <>
-              <p className="text-xs text-red-300">¿Qué está pasando?</p>
+              <p className="text-xs text-on-error-container">¿Qué está pasando?</p>
               <div className="grid grid-cols-2 gap-1.5">
                 {SOS_TYPES.map((t) => (
                   <GhostButton
                     key={t.key}
                     type="button"
                     disabled={busy}
-                    className="!border-red-500/40 !text-red-300 !text-[10px] !py-2"
+                    className="!border-zenith-error/40 !text-on-error-container !text-[10px] !py-2"
                     onClick={() => reportSos(t.key)}
                   >
                     {t.label}

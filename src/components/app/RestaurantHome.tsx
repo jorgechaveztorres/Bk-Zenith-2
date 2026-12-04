@@ -10,7 +10,7 @@ import AddressPicker from './AddressPicker';
 import { Card, PrimaryButton, GhostButton, ErrorText, Row, soles } from './ui';
 import type { ApiMenuItem, ApiRestaurant, Place } from '../../api/types';
 
-const smallInput = 'w-full bg-white/5 border border-white/10 focus:border-[#39FF14]/60 rounded-xl px-3 py-2.5 text-sm outline-none';
+const smallInput = 'w-full bg-surface-warm border border-outline-warm focus:border-primary rounded-zn-md px-3 py-2.5 text-sm outline-none text-on-surface-warm placeholder:text-muted-light';
 
 export default function RestaurantHome() {
   const [loading, setLoading] = useState(true);
@@ -84,16 +84,16 @@ export default function RestaurantHome() {
     await loadMenu(restaurant.id);
   });
 
-  if (loading) return <p className="text-sm text-gray-500 font-mono">Cargando…</p>;
+  if (loading) return <p className="text-sm text-on-primary/70">Cargando…</p>;
 
   if (!restaurant) {
     return (
       <Card>
-        <div className="flex items-center gap-2 text-[#39FF14]">
+        <div className="flex items-center gap-2 text-primary">
           <Store size={22} />
-          <h2 className="text-lg font-black uppercase italic">Publica tu restaurante gratis</h2>
+          <h2 className="text-lg font-bold">Publica tu restaurante gratis</h2>
         </div>
-        <p className="text-xs text-gray-400">Sin costo de publicación. Zénith no te cobra comisión por tus ventas de comida.</p>
+        <p className="text-xs text-muted-light">Sin costo de publicación. Zénith no te cobra comisión por tus ventas de comida.</p>
         <input className={smallInput} placeholder="Nombre del restaurante" value={name} onChange={(e) => setName(e.target.value)} maxLength={150} />
         <input className={smallInput} placeholder="Celular de contacto (opcional)" inputMode="numeric" value={phone} onChange={(e) => setPhone(e.target.value.replace(/\D/g, '').slice(0, 9))} />
         <AddressPicker label="Dirección del restaurante" value={place} allowGps onChange={setPlace} />
@@ -107,11 +107,11 @@ export default function RestaurantHome() {
     <div className="space-y-4">
       <Card>
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2 text-[#39FF14]">
+          <div className="flex items-center gap-2 text-primary">
             <Store size={20} />
-            <h2 className="text-lg font-black uppercase italic">{restaurant.name}</h2>
+            <h2 className="text-lg font-bold">{restaurant.name}</h2>
           </div>
-          <span className={`text-[10px] font-mono uppercase px-2 py-1 rounded-lg border ${restaurant.isOpen ? 'border-[#39FF14] text-[#39FF14]' : 'border-white/10 text-gray-500'}`}>
+          <span className={`text-[10px] uppercase px-2 py-1 rounded-zn-sm border ${restaurant.isOpen ? 'border-primary text-primary' : 'border-outline text-muted-light'}`}>
             {restaurant.isOpen ? 'Abierto' : 'Cerrado'}
           </span>
         </div>
@@ -121,9 +121,9 @@ export default function RestaurantHome() {
       </Card>
 
       <Card>
-        <div className="flex items-center gap-2 text-gray-300">
+        <div className="flex items-center gap-2 text-on-surface/80">
           <UtensilsCrossed size={18} />
-          <p className="text-[10px] font-mono uppercase tracking-widest">Agregar plato al menú</p>
+          <p className="text-[10px] uppercase tracking-widest">Agregar plato al menú</p>
         </div>
         <input className={smallInput} placeholder="Nombre del plato" value={itemName} onChange={(e) => setItemName(e.target.value)} maxLength={150} />
         <input className={smallInput} placeholder="Descripción (opcional)" value={itemDesc} onChange={(e) => setItemDesc(e.target.value)} maxLength={300} />
@@ -132,15 +132,15 @@ export default function RestaurantHome() {
       </Card>
 
       <div className="space-y-2">
-        {menu.length === 0 && <p className="text-xs text-gray-500 font-mono text-center py-4">Aún no tienes platos en el menú.</p>}
+        {menu.length === 0 && <p className="text-xs text-muted-light text-center py-4">Aún no tienes platos en el menú.</p>}
         {menu.map((item) => (
           <div key={item.id}>
           <Card className={!item.isAvailable ? 'opacity-50' : ''}>
             <div className="flex items-center justify-between gap-3">
               <div>
-                <p className="font-bold text-sm">{item.name}</p>
-                {item.description && <p className="text-xs text-gray-400">{item.description}</p>}
-                <p className="text-[#39FF14] font-black">{soles(item.price)}</p>
+                <p className="font-bold text-sm text-on-surface">{item.name}</p>
+                {item.description && <p className="text-xs text-muted-light">{item.description}</p>}
+                <p className="text-primary font-black">{soles(item.price)}</p>
               </div>
               <GhostButton className="w-auto px-3" busy={busy} onClick={() => toggleItem(item)}>
                 {item.isAvailable ? 'Ocultar' : 'Mostrar'}

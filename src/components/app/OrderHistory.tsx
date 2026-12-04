@@ -32,7 +32,7 @@ function RateRide({ rideId, onRated }: { rideId: string; onRated: (ride: ApiRide
 
   return (
     <div className="pt-1 space-y-2">
-      <p className="text-xs text-gray-400">¿Cómo te fue con el motorizado?</p>
+      <p className="text-xs text-muted-light">¿Cómo te fue con el motorizado?</p>
       <div className="flex items-center gap-1">
         {[1, 2, 3, 4, 5].map((n) => (
           <button
@@ -44,12 +44,12 @@ function RateRide({ rideId, onRated }: { rideId: string; onRated: (ride: ApiRide
             aria-label={`${n} estrella${n === 1 ? '' : 's'}`}
             className="p-0.5"
           >
-            <Star size={22} className={(hover || stars) >= n ? 'text-[#39FF14] fill-[#39FF14]' : 'text-gray-600'} />
+            <Star size={22} className={(hover || stars) >= n ? 'text-primary fill-primary' : 'text-outline'} />
           </button>
         ))}
       </div>
       <input
-        className="w-full bg-white/5 border border-white/10 focus:border-[#39FF14] rounded-xl px-3 py-2 text-xs outline-none"
+        className="w-full bg-surface-warm border border-outline-warm focus:border-primary rounded-zn-md px-3 py-2 text-xs outline-none text-on-surface-warm placeholder:text-muted-light"
         placeholder="Comentario (opcional)"
         value={feedback}
         onChange={(e) => setFeedback(e.target.value)}
@@ -62,9 +62,9 @@ function RateRide({ rideId, onRated }: { rideId: string; onRated: (ride: ApiRide
 }
 
 const STATUS_BADGE: Record<string, { text: string; className: string }> = {
-  COMPLETED: { text: 'Entregado', className: 'text-[#39FF14] border-[#39FF14]/40' },
-  CANCELLED: { text: 'Cancelado', className: 'text-red-400 border-red-400/40' },
-  EXPIRED: { text: 'Sin motorizado', className: 'text-yellow-400 border-yellow-400/40' },
+  COMPLETED: { text: 'Entregado', className: 'text-primary border-primary/40' },
+  CANCELLED: { text: 'Cancelado', className: 'text-zenith-error border-zenith-error/40' },
+  EXPIRED: { text: 'Sin motorizado', className: 'text-[#B8860B] border-[#B8860B]/40' },
 };
 
 const fmtDate = (iso: string) =>
@@ -96,27 +96,27 @@ export default function OrderHistory({ isDriver }: { isDriver: boolean }) {
 
   useEffect(() => { load(1, false); }, [load]);
 
-  if (loading) return <p className="text-sm text-gray-500 font-mono">Cargando…</p>;
+  if (loading) return <p className="text-sm text-on-primary/70">Cargando…</p>;
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-2 text-[#39FF14]">
+      <div className="flex items-center gap-2 text-on-primary">
         <History size={22} />
-        <h2 className="text-lg font-black uppercase italic">Historial</h2>
+        <h2 className="text-lg font-bold">Historial</h2>
       </div>
 
       <ErrorText text={error} />
 
       {items.length === 0 ? (
         <Card>
-          <p className="text-sm text-gray-400 text-center py-4">Todavía no tienes pedidos terminados.</p>
+          <p className="text-sm text-muted-light text-center py-4">Todavía no tienes pedidos terminados.</p>
         </Card>
       ) : (
         <>
-          <p className="text-[10px] text-gray-500 font-mono uppercase">{total} pedido{total === 1 ? '' : 's'} en total</p>
+          <p className="text-[10px] text-on-primary/70 uppercase">{total} pedido{total === 1 ? '' : 's'} en total</p>
           <div className="space-y-2.5">
             {items.map((r) => {
-              const badge = STATUS_BADGE[r.status] || { text: r.status, className: 'text-gray-400 border-white/10' };
+              const badge = STATUS_BADGE[r.status] || { text: r.status, className: 'text-muted-light border-outline' };
               const isOpen = expanded === r.id;
               return (
                 <React.Fragment key={r.id}>
@@ -127,68 +127,68 @@ export default function OrderHistory({ isDriver }: { isDriver: boolean }) {
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       {r.orderType === 'FOOD' ? (
-                        <UtensilsCrossed size={16} className="text-[#39FF14] shrink-0" />
+                        <UtensilsCrossed size={16} className="text-primary shrink-0" />
                       ) : (
-                        <Package size={16} className="text-[#39FF14] shrink-0" />
+                        <Package size={16} className="text-primary shrink-0" />
                       )}
                       <div className="min-w-0">
-                        <p className="text-sm font-bold truncate">
+                        <p className="text-sm font-bold truncate text-on-surface">
                           {r.orderType === 'FOOD' && r.food ? r.food.restaurantName : r.destination.address}
                         </p>
-                        <p className="text-[10px] text-gray-500 font-mono flex items-center gap-1">
+                        <p className="text-[10px] text-muted-light flex items-center gap-1">
                           <Clock size={10} /> {fmtDate(r.createdAt)}
                         </p>
                       </div>
                     </div>
                     <div className="text-right shrink-0">
-                      <p className="font-mono text-sm font-bold">{soles(r.price)}</p>
-                      <span className={`text-[9px] font-mono uppercase border rounded-lg px-1.5 py-0.5 ${badge.className}`}>
+                      <p className="text-sm font-bold text-on-surface">{soles(r.price)}</p>
+                      <span className={`text-[9px] uppercase border rounded-zn-sm px-1.5 py-0.5 ${badge.className}`}>
                         {badge.text}
                       </span>
                     </div>
                   </button>
 
                   {isOpen && (
-                    <div className="pt-2 border-t border-white/5 space-y-1.5 text-xs">
+                    <div className="pt-2 border-t border-outline space-y-1.5 text-xs">
                       {r.orderType === 'FOOD' && r.food ? (
                         <>
-                          <p className="text-gray-400">{r.food.restaurantName}</p>
+                          <p className="text-muted-light">{r.food.restaurantName}</p>
                           {r.food.items.map((it, i) => (
-                            <p key={i} className="flex justify-between text-gray-300">
+                            <p key={i} className="flex justify-between text-on-surface/80">
                               <span>{it.quantity}× {it.name}</span>
-                              <span className="font-mono">{soles(it.price * it.quantity)}</span>
+                              <span>{soles(it.price * it.quantity)}</span>
                             </p>
                           ))}
                         </>
                       ) : (
                         <>
-                          <p className="text-gray-400">Desde: {r.origin.address}</p>
-                          <p className="text-gray-400">Hasta: {r.destination.address}</p>
+                          <p className="text-muted-light">Desde: {r.origin.address}</p>
+                          <p className="text-muted-light">Hasta: {r.destination.address}</p>
                         </>
                       )}
-                      <p className="flex justify-between text-gray-500">
+                      <p className="flex justify-between text-muted-light">
                         <span>Pago</span>
-                        <span className="font-mono">{PAYMENT_LABEL[r.paymentMethod] || r.paymentMethod}</span>
+                        <span>{PAYMENT_LABEL[r.paymentMethod] || r.paymentMethod}</span>
                       </p>
                       {isDriver && r.passengerName && (
-                        <p className="flex justify-between text-gray-500">
+                        <p className="flex justify-between text-muted-light">
                           <span>Cliente</span>
                           <span>{r.passengerName}</span>
                         </p>
                       )}
                       {!isDriver && r.driverName && (
-                        <p className="flex justify-between text-gray-500">
+                        <p className="flex justify-between text-muted-light">
                           <span>Motorizado</span>
                           <span>{r.driverName}</span>
                         </p>
                       )}
                       {r.status === 'CANCELLED' && r.cancelReason && (
-                        <p className="flex items-center gap-1 text-red-400">
+                        <p className="flex items-center gap-1 text-zenith-error">
                           <X size={11} /> {r.cancelReason}
                         </p>
                       )}
                       {r.rating !== null && (
-                        <p className="flex justify-between text-gray-500">
+                        <p className="flex justify-between text-muted-light">
                           <span>Calificación</span>
                           <span>{'★'.repeat(r.rating)}{'☆'.repeat(5 - r.rating)}</span>
                         </p>

@@ -48,17 +48,17 @@ export default function AdminWaitEscalations() {
 
   return (
     <div className="space-y-4">
-      <p className="text-xs text-gray-400">
+      <p className="text-xs text-on-primary/70">
         El motorizado llegó al recojo y el cliente no confirmó en 10 minutos. El pedido NO se cancela solo; aquí decides cómo seguir
         (si hace falta cancelarlo, se hace con el flujo normal de cancelación).
       </p>
-      <div className="grid grid-cols-2 gap-1 text-[9px] font-mono uppercase font-bold">
+      <div className="grid grid-cols-2 gap-1 text-[9px] uppercase font-bold">
         {TABS.map((t) => (
           <button
             key={t.key}
             type="button"
             onClick={() => setTab(t.key)}
-            className={`py-2 rounded-lg border ${tab === t.key ? 'border-[#39FF14] text-[#39FF14] bg-[#39FF14]/10' : 'border-white/10 text-gray-400'}`}
+            className={`py-2 rounded-zn-sm border ${tab === t.key ? 'border-primary text-primary bg-surface' : 'border-outline text-on-primary/70'}`}
           >
             {t.label}
           </button>
@@ -68,9 +68,9 @@ export default function AdminWaitEscalations() {
       <ErrorText text={error} />
 
       {loading ? (
-        <p className="text-sm text-gray-500 font-mono">Cargando…</p>
+        <p className="text-sm text-on-primary/70">Cargando…</p>
       ) : items.length === 0 ? (
-        <Card><p className="text-sm text-gray-400 text-center">No hay escalamientos en este estado.</p></Card>
+        <Card><p className="text-sm text-muted-light text-center">No hay escalamientos en este estado.</p></Card>
       ) : (
         <div className="space-y-3">
           {items.map((e) => (
@@ -78,7 +78,7 @@ export default function AdminWaitEscalations() {
               <Card>
                 <Row label="Pedido" value={e.rideId} />
                 <Row label="Escalado" value={new Date(e.createdAt).toLocaleString('es-PE')} />
-                {e.status === 'RESOLVED' && e.resolutionNote && <p className="text-xs text-gray-400 font-mono">Nota: {e.resolutionNote}</p>}
+                {e.status === 'RESOLVED' && e.resolutionNote && <p className="text-xs text-muted-light">Nota: {e.resolutionNote}</p>}
                 {e.status === 'RESOLVED' && e.resolvedAt && <Row label="Atendido" value={new Date(e.resolvedAt).toLocaleString('es-PE')} />}
 
                 {e.status === 'PENDING' && (
@@ -86,7 +86,7 @@ export default function AdminWaitEscalations() {
                     <div className="space-y-2">
                       <input
                         autoFocus
-                        className="w-full bg-white/5 border border-white/20 focus:border-[#39FF14]/60 rounded-xl px-3 py-2.5 text-sm outline-none"
+                        className="w-full bg-surface-warm border border-outline-warm focus:border-primary rounded-zn-md px-3 py-2.5 text-sm outline-none text-on-surface-warm"
                         placeholder="Qué se decidió (opcional)"
                         value={note}
                         onChange={(ev) => setNote(ev.target.value)}

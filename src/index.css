@@ -1,20 +1,80 @@
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@300,0..1&display=block');
 @import "tailwindcss";
 
 @theme {
   --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
-  
+
+  /* --- ZÉNITH (Stitch) design system — vigente a partir de dic. 2026 --- */
+  --color-primary: #0E4A36;
+  --color-on-primary: #FFFFFF;
+  --color-primary-soft: #16503C;
+  --color-on-primary-soft: #FFFFFF;
+  --color-secondary: #EFE6C8;
+  --color-on-secondary: #0E4A36;
+  --color-surface: #FFFFFF;
+  --color-on-surface: #0E4A36;
+  --color-surface-warm: #EFE6C8;
+  --color-on-surface-warm: #0E4A36;
+  --color-surface-deep: #082E21;
+  --color-on-surface-deep: #FFFFFF;
+  --color-muted-green: #B5EFD3;
+  --color-muted-light: #2A4E3F;
+  --color-outline: #DCE5DE;
+  --color-outline-warm: #CFC6AA;
+  --color-zenith-error: #BA1A1A;
+  --color-on-zenith-error: #FFFFFF;
+  --color-error-container: #FFEDEA;
+  --color-on-error-container: #690005;
+
+  --radius-zn-sm: 8px;
+  --radius-zn-md: 12px;
+  --radius-zn-lg: 16px;
+  --radius-zn-xl: 24px;
+
+  /* --- Tácticos (legado, en migración — ver tareas 49-52) --- */
   --color-neon-green: #39FF14;
   --color-zinc-950: #050505;
-  
+
   --shadow-tactical: 0 0 10px rgba(57, 255, 20, 0.1), 0 0 5px rgba(57, 255, 20, 0.05);
   --shadow-glow: 0 0 15px rgba(57, 255, 20, 0.3);
 }
 
+.material-symbols-outlined {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  line-height: 1 !important;
+  box-sizing: content-box;
+  overflow: hidden;
+  white-space: nowrap;
+  direction: ltr;
+  vertical-align: middle;
+}
+
 @layer base {
   body {
-    @apply antialiased bg-[#050505] text-white selection:bg-[#39FF14] selection:text-black;
+    @apply antialiased bg-primary text-on-primary selection:bg-secondary selection:text-on-secondary;
+  }
+}
+
+@layer components {
+  /* Tarjeta blanca elevada estándar ZÉNITH (sustituye .hud-card en pantallas nuevas) */
+  .zn-card {
+    @apply bg-surface text-on-surface rounded-zn-lg p-4 shadow-[0_10px_28px_-6px_rgba(8,46,33,0.28)];
+  }
+
+  .zn-btn-primary {
+    @apply inline-flex items-center justify-center bg-secondary text-on-secondary font-semibold px-5 py-3 rounded-zn-md shadow-[0_10px_24px_-6px_rgba(8,46,33,0.45)] transition-colors active:scale-[0.99] disabled:opacity-50 disabled:pointer-events-none;
+  }
+
+  .zn-btn-outline {
+    @apply inline-flex items-center justify-center border border-outline bg-surface text-on-surface font-semibold px-5 py-3 rounded-zn-md transition-colors hover:bg-surface-warm disabled:opacity-50 disabled:pointer-events-none;
+  }
+
+  .zn-btn-icon {
+    @apply inline-flex items-center justify-center w-10 h-10 rounded-full bg-primary-soft text-on-primary transition-colors hover:bg-surface-deep;
   }
 }
 

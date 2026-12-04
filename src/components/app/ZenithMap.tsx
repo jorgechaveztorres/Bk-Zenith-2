@@ -47,7 +47,7 @@ function FitPoints({ points }: { points: GeoPoint[] }) {
 export default function ZenithMap({ origin, destination, driver, onPick, height = 260 }: Props) {
   const points = [origin, destination, driver].filter((p): p is GeoPoint => !!p);
   return (
-    <div className="rounded-2xl overflow-hidden border border-white/10" style={{ height }}>
+    <div className="rounded-zn-lg overflow-hidden border border-outline" style={{ height }}>
       <MapContainer center={tuple(origin || TRUJILLO)} zoom={14} style={{ height: '100%', width: '100%' }} attributionControl>
         <TileLayer
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
@@ -57,20 +57,20 @@ export default function ZenithMap({ origin, destination, driver, onPick, height 
         <ClickCatcher onPick={onPick} />
         <FitPoints points={points} />
         {origin && destination && (
-          <Polyline positions={[tuple(origin), tuple(destination)]} pathOptions={{ color: '#39FF14', weight: 3, dashArray: '6 8' }} />
+          <Polyline positions={[tuple(origin), tuple(destination)]} pathOptions={{ color: '#0E4A36', weight: 3, dashArray: '6 8' }} />
         )}
         {origin && (
-          <CircleMarker center={tuple(origin)} radius={9} pathOptions={{ color: '#000', weight: 2, fillColor: '#39FF14', fillOpacity: 1 }}>
+          <CircleMarker center={tuple(origin)} radius={9} pathOptions={{ color: '#000', weight: 2, fillColor: '#0E4A36', fillOpacity: 1 }}>
             <Tooltip direction="top" offset={[0, -8]}>Recojo</Tooltip>
           </CircleMarker>
         )}
         {destination && (
-          <CircleMarker center={tuple(destination)} radius={9} pathOptions={{ color: '#000', weight: 2, fillColor: '#ef4444', fillOpacity: 1 }}>
+          <CircleMarker center={tuple(destination)} radius={9} pathOptions={{ color: '#000', weight: 2, fillColor: '#BA1A1A', fillOpacity: 1 }}>
             <Tooltip direction="top" offset={[0, -8]}>Entrega</Tooltip>
           </CircleMarker>
         )}
         {driver && (
-          <CircleMarker center={tuple(driver)} radius={8} pathOptions={{ color: '#fff', weight: 2, fillColor: '#3b82f6', fillOpacity: 1 }}>
+          <CircleMarker center={tuple(driver)} radius={8} pathOptions={{ color: '#fff', weight: 2, fillColor: '#1D5BBF', fillOpacity: 1 }}>
             <Tooltip direction="top" offset={[0, -8]}>Motorizado</Tooltip>
           </CircleMarker>
         )}

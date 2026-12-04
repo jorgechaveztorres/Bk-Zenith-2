@@ -53,21 +53,21 @@ function AdminSafety() {
 
   return (
     <div className="space-y-4">
-      <p className="text-xs text-gray-400">
+      <p className="text-xs text-on-primary/70">
         Ninguna denuncia sanciona sola: toda restricción, suspensión o expulsión es una decisión tuya, con motivo registrado.
         Restricción preventiva: máx. 24h, con una extensión posible hasta un tope de 48h totales.
       </p>
-      <div className="grid grid-cols-3 gap-1 text-[9px] font-mono uppercase font-bold">
+      <div className="grid grid-cols-3 gap-1 text-[9px] uppercase font-bold">
         {(['PENDING', 'UNDER_REVIEW', 'CONFIRMED'] as IncidentStatus[]).map((s) => (
           <button key={s} type="button" onClick={() => setStatus(s)}
-            className={`py-2 rounded-lg border ${status === s ? 'border-[#39FF14] text-[#39FF14] bg-[#39FF14]/10' : 'border-white/10 text-gray-400'}`}>
+            className={`py-2 rounded-zn-sm border ${status === s ? 'border-primary text-primary bg-surface' : 'border-outline text-on-primary/70'}`}>
             {s === 'PENDING' ? 'Nuevas' : s === 'UNDER_REVIEW' ? 'Con respuesta' : 'Confirmadas'}
           </button>
         ))}
       </div>
       <ErrorText text={error} />
-      {loading ? <p className="text-sm text-gray-500 font-mono">Cargando…</p> : items.length === 0 ? (
-        <Card><p className="text-sm text-gray-400 text-center">No hay denuncias en este estado.</p></Card>
+      {loading ? <p className="text-sm text-on-primary/70">Cargando…</p> : items.length === 0 ? (
+        <Card><p className="text-sm text-muted-light text-center">No hay denuncias en este estado.</p></Card>
       ) : (
         <div className="space-y-3">
           {items.map((i) => (
@@ -75,14 +75,14 @@ function AdminSafety() {
               <Row label="Motorizado" value={i.driverId} />
               <Row label="Categoría" value={i.category} />
               <Row label="Pedido" value={i.rideId || '—'} />
-              <p className="text-sm text-gray-200">{i.description}</p>
-              {i.driverResponse && <p className="text-xs text-blue-300 font-mono">Respuesta del motorizado: {i.driverResponse}</p>}
+              <p className="text-sm text-on-surface/80">{i.description}</p>
+              {i.driverResponse && <p className="text-xs text-[#1D5BBF]">Respuesta del motorizado: {i.driverResponse}</p>}
               {status !== 'CONFIRMED' && (
                 <div className="space-y-2 pt-1">
-                  <input className="w-full bg-white/5 border border-white/20 rounded-xl px-3 py-2 text-sm outline-none"
+                  <input className="w-full bg-surface-warm border border-outline-warm rounded-zn-md px-3 py-2 text-sm outline-none text-on-surface-warm"
                     placeholder="Nota de la decisión (opcional)" value={note[i.id] || ''} maxLength={500}
                     onChange={(e) => setNote((n) => ({ ...n, [i.id]: e.target.value }))} />
-                  <input className="w-full bg-white/5 border border-white/20 rounded-xl px-3 py-2 text-sm outline-none"
+                  <input className="w-full bg-surface-warm border border-outline-warm rounded-zn-md px-3 py-2 text-sm outline-none text-on-surface-warm"
                     placeholder="Horas de restricción si confirmas (máx. 24, opcional)" value={hours[i.id] || ''}
                     onChange={(e) => setHours((h) => ({ ...h, [i.id]: e.target.value }))} />
                   <div className="grid grid-cols-3 gap-2">
@@ -129,17 +129,17 @@ function AdminDestination() {
 
   return (
     <div className="space-y-4">
-      <p className="text-xs text-gray-400">Alguna parte rechazó el cambio de destino propuesto. El destino original sigue vigente hasta que decidas.</p>
+      <p className="text-xs text-on-primary/70">Alguna parte rechazó el cambio de destino propuesto. El destino original sigue vigente hasta que decidas.</p>
       <ErrorText text={error} />
-      {loading ? <p className="text-sm text-gray-500 font-mono">Cargando…</p> : items.length === 0 ? (
-        <Card><p className="text-sm text-gray-400 text-center">No hay cambios de destino escalados.</p></Card>
+      {loading ? <p className="text-sm text-on-primary/70">Cargando…</p> : items.length === 0 ? (
+        <Card><p className="text-sm text-muted-light text-center">No hay cambios de destino escalados.</p></Card>
       ) : items.map((r) => (
         <div key={r.id}><Card>
           <Row label="Pedido" value={r.rideId} />
           <Row label="Destino original" value={r.originalDestination.address} />
           <Row label="Destino propuesto" value={r.newDestination.address} />
           {r.newPrice !== null && <Row label="Nuevo precio estimado" value={`S/ ${r.newPrice.toFixed(2)}`} />}
-          <input className="w-full bg-white/5 border border-white/20 rounded-xl px-3 py-2 text-sm outline-none"
+          <input className="w-full bg-surface-warm border border-outline-warm rounded-zn-md px-3 py-2 text-sm outline-none text-on-surface-warm"
             placeholder="Qué se decidió (opcional)" value={note[r.id] || ''} maxLength={500}
             onChange={(e) => setNote((n) => ({ ...n, [r.id]: e.target.value }))} />
           <PrimaryButton busy={busyId === r.id} onClick={() => resolve(r.id)}><Check size={14} />Marcar como atendido</PrimaryButton>
@@ -179,31 +179,31 @@ function AdminDisputes() {
 
   return (
     <div className="space-y-4">
-      <p className="text-xs text-gray-400">La propuesta económica es solo eso: una propuesta para ustedes. No mueve wallet ni comisiones automáticamente.</p>
-      <div className="grid grid-cols-3 gap-1 text-[9px] font-mono uppercase font-bold">
+      <p className="text-xs text-on-primary/70">La propuesta económica es solo eso: una propuesta para ustedes. No mueve wallet ni comisiones automáticamente.</p>
+      <div className="grid grid-cols-3 gap-1 text-[9px] uppercase font-bold">
         {(['OPEN', 'APPEALED_SUPERVISOR', 'APPEALED_ADMIN'] as DisputeStatusFilter[]).map((s) => (
           <button key={s} type="button" onClick={() => setStatus(s)}
-            className={`py-2 rounded-lg border ${status === s ? 'border-[#39FF14] text-[#39FF14] bg-[#39FF14]/10' : 'border-white/10 text-gray-400'}`}>
+            className={`py-2 rounded-zn-sm border ${status === s ? 'border-primary text-primary bg-surface' : 'border-outline text-on-primary/70'}`}>
             {s === 'OPEN' ? 'Abiertas' : s === 'APPEALED_SUPERVISOR' ? 'Apelación 1' : 'Apelación 2'}
           </button>
         ))}
       </div>
       <ErrorText text={error} />
-      {loading ? <p className="text-sm text-gray-500 font-mono">Cargando…</p> : items.length === 0 ? (
-        <Card><p className="text-sm text-gray-400 text-center">No hay reclamos en este estado.</p></Card>
+      {loading ? <p className="text-sm text-on-primary/70">Cargando…</p> : items.length === 0 ? (
+        <Card><p className="text-sm text-muted-light text-center">No hay reclamos en este estado.</p></Card>
       ) : items.map((d) => (
         <div key={d.id}><Card>
           <Row label="Pedido" value={d.rideId} />
           <Row label="Categoría" value={d.category} />
-          <p className="text-sm text-gray-200">{d.description}</p>
+          <p className="text-sm text-on-surface/80">{d.description}</p>
           {d.proposedAdjustment !== null && <Row label="Ajuste propuesto por quien reclama" value={`S/ ${d.proposedAdjustment.toFixed(2)}`} />}
           <GhostButton onClick={() => investigate(d.id)}>Ver expediente (PIN, GPS, evidencia, chat, SOS)</GhostButton>
           {investigation[d.id] && (
-            <pre className="text-[10px] text-gray-400 bg-black/30 rounded-lg p-2 overflow-x-auto max-h-40">{JSON.stringify(investigation[d.id], null, 1)}</pre>
+            <pre className="text-[10px] text-muted-light bg-surface-warm rounded-zn-sm p-2 overflow-x-auto max-h-40">{JSON.stringify(investigation[d.id], null, 1)}</pre>
           )}
           {status === 'OPEN' && (
             <>
-              <input className="w-full bg-white/5 border border-white/20 rounded-xl px-3 py-2 text-sm outline-none"
+              <input className="w-full bg-surface-warm border border-outline-warm rounded-zn-md px-3 py-2 text-sm outline-none text-on-surface-warm"
                 placeholder="Decisión" value={decision[d.id] || ''} maxLength={1000}
                 onChange={(e) => setDecision((n) => ({ ...n, [d.id]: e.target.value }))} />
               <PrimaryButton busy={busyId === d.id} onClick={() => decideDispute(d.id)}>Decidir</PrimaryButton>
@@ -243,14 +243,14 @@ function AppealPanel({ disputeId, onDecided }: { disputeId: string; onDecided: (
       .finally(() => setBusy(false));
   };
 
-  if (!pending) return <p className="text-xs text-gray-500 font-mono pt-1 border-t border-white/10">Sin apelación pendiente de resolver.</p>;
+  if (!pending) return <p className="text-xs text-muted-light pt-1 border-t border-outline">Sin apelación pendiente de resolver.</p>;
 
   return (
-    <div className="space-y-2 pt-1 border-t border-white/10">
+    <div className="space-y-2 pt-1 border-t border-outline">
       <Row label="Apelación de" value={pending.filedBy} />
-      <p className="text-sm text-gray-200">{pending.reason}</p>
+      <p className="text-sm text-on-surface/80">{pending.reason}</p>
       <ErrorText text={error} />
-      <input className="w-full bg-white/5 border border-white/20 rounded-xl px-3 py-2 text-sm outline-none"
+      <input className="w-full bg-surface-warm border border-outline-warm rounded-zn-md px-3 py-2 text-sm outline-none text-on-surface-warm"
         placeholder="Decisión de la apelación" value={decision} maxLength={1000} onChange={(e) => setDecision(e.target.value)} />
       <PrimaryButton busy={busy} onClick={decide}>Resolver apelación</PrimaryButton>
     </div>
@@ -280,16 +280,16 @@ function AdminRouteDeviations() {
 
   return (
     <div className="space-y-4">
-      <p className="text-xs text-gray-400">Solo alerta y explica; nunca cancela el pedido ni sanciona al motorizado automáticamente.</p>
+      <p className="text-xs text-on-primary/70">Solo alerta y explica; nunca cancela el pedido ni sanciona al motorizado automáticamente.</p>
       <ErrorText text={error} />
-      {loading ? <p className="text-sm text-gray-500 font-mono">Cargando…</p> : items.length === 0 ? (
-        <Card><p className="text-sm text-gray-400 text-center">No hay alertas de desvío abiertas.</p></Card>
+      {loading ? <p className="text-sm text-on-primary/70">Cargando…</p> : items.length === 0 ? (
+        <Card><p className="text-sm text-muted-light text-center">No hay alertas de desvío abiertas.</p></Card>
       ) : items.map((a) => (
         <div key={a.id}><Card>
           <Row label="Pedido" value={a.rideId} />
           <Row label="Motorizado" value={a.driverId} />
           <Row label="Desvío" value={`${a.deviationKm.toFixed(2)} km de la ruta esperada`} />
-          <input className="w-full bg-white/5 border border-white/20 rounded-xl px-3 py-2 text-sm outline-none"
+          <input className="w-full bg-surface-warm border border-outline-warm rounded-zn-md px-3 py-2 text-sm outline-none text-on-surface-warm"
             placeholder="Qué se averiguó (opcional)" value={note[a.id] || ''} maxLength={500}
             onChange={(e) => setNote((n) => ({ ...n, [a.id]: e.target.value }))} />
           <GhostButton busy={busyId === a.id} onClick={() => ack(a.id)}><Clock3 size={14} />Marcar como atendida</GhostButton>
@@ -309,11 +309,11 @@ export default function AdminAudit() {
   ];
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-2 text-yellow-400"><ShieldAlert size={16} /><p className="text-xs font-bold">Auditoría y soporte</p></div>
-      <div className="grid grid-cols-4 gap-1 text-[9px] font-mono uppercase font-bold">
+      <div className="flex items-center gap-2 text-[#B8860B]"><ShieldAlert size={16} /><p className="text-xs font-bold">Auditoría y soporte</p></div>
+      <div className="grid grid-cols-4 gap-1 text-[9px] uppercase font-bold">
         {TABS.map((t) => (
           <button key={t.key} type="button" onClick={() => setSub(t.key)}
-            className={`py-2 rounded-lg border ${sub === t.key ? 'border-yellow-400 text-yellow-400 bg-yellow-400/10' : 'border-white/10 text-gray-400'}`}>
+            className={`py-2 rounded-zn-sm border ${sub === t.key ? 'border-[#B8860B] text-[#B8860B] bg-surface' : 'border-outline text-on-primary/70'}`}>
             {t.label}
           </button>
         ))}

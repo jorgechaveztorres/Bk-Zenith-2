@@ -56,13 +56,13 @@ export default function AdminCancellations() {
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-4 gap-1 text-[9px] font-mono uppercase font-bold">
+      <div className="grid grid-cols-4 gap-1 text-[9px] uppercase font-bold">
         {TABS.map((t) => (
           <button
             key={t.key}
             type="button"
             onClick={() => setTab(t.key)}
-            className={`py-2 rounded-lg border ${tab === t.key ? 'border-[#39FF14] text-[#39FF14] bg-[#39FF14]/10' : 'border-white/10 text-gray-400'}`}
+            className={`py-2 rounded-zn-sm border ${tab === t.key ? 'border-primary text-primary bg-surface' : 'border-outline text-on-primary/70'}`}
           >
             {t.label}
           </button>
@@ -72,9 +72,9 @@ export default function AdminCancellations() {
       <ErrorText text={error} />
 
       {loading ? (
-        <p className="text-sm text-gray-500 font-mono">Cargando…</p>
+        <p className="text-sm text-on-primary/70">Cargando…</p>
       ) : requests.length === 0 ? (
-        <Card><p className="text-sm text-gray-400 text-center">No hay solicitudes en este estado.</p></Card>
+        <Card><p className="text-sm text-muted-light text-center">No hay solicitudes en este estado.</p></Card>
       ) : (
         <div className="space-y-3">
           {requests.map((r) => (
@@ -85,7 +85,7 @@ export default function AdminCancellations() {
                 {r.reason && <Row label="Motivo" value={r.reason} />}
                 <Row label="Pedida" value={new Date(r.createdAt).toLocaleString('es-PE')} />
                 {r.status !== 'PENDING' && r.resolutionNote && (
-                  <p className="text-xs text-gray-400 font-mono">Nota: {r.resolutionNote}</p>
+                  <p className="text-xs text-muted-light">Nota: {r.resolutionNote}</p>
                 )}
                 {r.status !== 'PENDING' && r.resolvedAt && (
                   <Row label="Resuelta" value={new Date(r.resolvedAt).toLocaleString('es-PE')} />
@@ -96,7 +96,7 @@ export default function AdminCancellations() {
                     <div className="space-y-2">
                       <input
                         autoFocus
-                        className="w-full bg-white/5 border border-white/20 focus:border-[#39FF14]/60 rounded-xl px-3 py-2.5 text-sm outline-none"
+                        className="w-full bg-surface-warm border border-outline-warm focus:border-primary rounded-zn-md px-3 py-2.5 text-sm outline-none text-on-surface-warm"
                         placeholder="Nota de la resolución (opcional)"
                         value={note}
                         onChange={(e) => setNote(e.target.value)}
@@ -106,7 +106,7 @@ export default function AdminCancellations() {
                         <GhostButton onClick={() => { setNoting(null); setNote(''); }}>Cancelar</GhostButton>
                         <PrimaryButton
                           busy={busyId === r.id}
-                          className={noting.resolution === 'CANCEL' ? '!bg-red-500 hover:!bg-red-600' : undefined}
+                          className={noting.resolution === 'CANCEL' ? '!bg-zenith-error' : undefined}
                           onClick={() => confirmResolve(r.id, noting.resolution)}
                         >
                           Confirmar
@@ -121,7 +121,7 @@ export default function AdminCancellations() {
                       <GhostButton busy={busyId === r.id} onClick={() => { setNoting({ id: r.id, resolution: 'OTHER' }); setNote(''); setError(''); }}>
                         <Check size={14} />Otra
                       </GhostButton>
-                      <PrimaryButton busy={busyId === r.id} className="!bg-red-500 hover:!bg-red-600" onClick={() => { setNoting({ id: r.id, resolution: 'CANCEL' }); setNote(''); setError(''); }}>
+                      <PrimaryButton busy={busyId === r.id} className="!bg-zenith-error" onClick={() => { setNoting({ id: r.id, resolution: 'CANCEL' }); setNote(''); setError(''); }}>
                         <X size={14} />Cancelar
                       </PrimaryButton>
                     </div>

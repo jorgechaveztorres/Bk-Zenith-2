@@ -49,7 +49,7 @@ export default function WaitTimer({ rideId, active }: { rideId: string; active: 
 
   if (escalated) {
     return (
-      <div className="flex items-center gap-2 bg-yellow-500/10 border border-yellow-500/30 rounded-xl px-3 py-2.5 text-yellow-400">
+      <div className="flex items-center gap-2 bg-[#B8860B]/10 border border-[#B8860B]/30 rounded-zn-md px-3 py-2.5 text-[#B8860B]">
         <ShieldAlert size={16} className="shrink-0" />
         <p className="text-xs">Pasaron {waitMinutes} min sin confirmar el recojo. Soporte ya fue notificado y revisará el caso.</p>
       </div>
@@ -57,12 +57,12 @@ export default function WaitTimer({ rideId, active }: { rideId: string; active: 
   }
 
   return (
-    <div className="flex items-center justify-between bg-white/5 border border-white/10 rounded-xl px-3 py-2.5">
-      <div className="flex items-center gap-2 text-gray-300">
+    <div className="flex items-center justify-between bg-surface-warm border border-outline-warm rounded-zn-md px-3 py-2.5">
+      <div className="flex items-center gap-2 text-on-surface-warm/80">
         <Clock size={15} />
         <p className="text-xs">Esperando al cliente en el recojo</p>
       </div>
-      <p className="font-mono font-black text-sm text-[#39FF14]">{fmt(remaining)}</p>
+      <p className="font-black text-sm text-primary">{fmt(remaining)}</p>
     </div>
   );
 }

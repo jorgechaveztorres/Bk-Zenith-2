@@ -26,7 +26,7 @@ export default function DisputeForm({ rideId }: { rideId: string }) {
   const [error, setError] = useState('');
   const [sent, setSent] = useState(false);
 
-  if (sent) return <p className="text-[10px] font-mono uppercase text-yellow-500 text-center">Reclamo enviado a soporte.</p>;
+  if (sent) return <p className="text-[10px] uppercase text-[#B8860B] text-center">Reclamo enviado a soporte.</p>;
   if (!open) return <GhostButton onClick={() => setOpen(true)}><AlertTriangle size={14} />Reportar un problema con este pedido</GhostButton>;
 
   const submit = () => {
@@ -42,21 +42,21 @@ export default function DisputeForm({ rideId }: { rideId: string }) {
 
   return (
     <div className="space-y-2">
-      <div className="grid grid-cols-5 gap-1 text-[9px] font-mono uppercase font-bold">
+      <div className="grid grid-cols-5 gap-1 text-[9px] uppercase font-bold">
         {CATEGORIES.map((c) => (
           <button key={c.key} type="button" onClick={() => setCategory(c.key)}
-            className={`py-2 rounded-lg border ${category === c.key ? 'border-[#39FF14] text-[#39FF14] bg-[#39FF14]/10' : 'border-white/10 text-gray-400'}`}>
+            className={`py-2 rounded-zn-sm border ${category === c.key ? 'border-primary text-primary bg-surface-warm' : 'border-outline text-muted-light'}`}>
             {c.label}
           </button>
         ))}
       </div>
       <textarea
-        className="w-full bg-white/5 border border-white/20 rounded-xl px-3 py-2.5 text-sm outline-none"
+        className="w-full bg-surface-warm border border-outline-warm rounded-zn-md px-3 py-2.5 text-sm outline-none text-on-surface-warm placeholder:text-muted-light"
         placeholder="Describe lo ocurrido" value={description} maxLength={1500} rows={3}
         onChange={(e) => setDescription(e.target.value)}
       />
       <input
-        className="w-full bg-white/5 border border-white/20 rounded-xl px-3 py-2.5 text-sm outline-none"
+        className="w-full bg-surface-warm border border-outline-warm rounded-zn-md px-3 py-2.5 text-sm outline-none text-on-surface-warm placeholder:text-muted-light"
         placeholder="Monto que propones como ajuste (opcional)" value={amount}
         onChange={(e) => setAmount(e.target.value)}
       />

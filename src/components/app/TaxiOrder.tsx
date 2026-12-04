@@ -105,13 +105,13 @@ export default function TaxiOrder({ onOrdered }: { onOrdered: (ride: ApiRide) =>
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-2 text-xs font-mono uppercase font-bold">
+      <div className="grid grid-cols-2 gap-2 text-xs uppercase font-bold">
         {(['inmediato', 'programado'] as const).map((m) => (
           <button
             key={m}
             type="button"
             onClick={() => setMode(m)}
-            className={`py-2.5 rounded-xl border ${mode === m ? 'border-[#39FF14] text-[#39FF14] bg-[#39FF14]/10' : 'border-white/10 text-gray-400'}`}
+            className={`py-2.5 rounded-zn-md border ${mode === m ? 'border-primary text-primary bg-surface' : 'border-outline text-on-primary/70'}`}
           >
             {m === 'inmediato' ? 'TAXI' : 'TAXI PROGRAMADO'}
           </button>
@@ -124,10 +124,10 @@ export default function TaxiOrder({ onOrdered }: { onOrdered: (ride: ApiRide) =>
 
         {mode === 'programado' && (
           <div className="space-y-2">
-            <p className="text-[10px] font-mono uppercase text-gray-500 tracking-widest">¿Para cuándo?</p>
+            <p className="text-[10px] uppercase text-muted-light tracking-widest">¿Para cuándo?</p>
             <input
               type="datetime-local"
-              className="w-full bg-white/5 border border-white/10 focus:border-[#39FF14]/60 rounded-xl px-3 py-2.5 text-sm outline-none"
+              className="w-full bg-surface-warm border border-outline-warm focus:border-primary rounded-zn-md px-3 py-2.5 text-sm outline-none text-on-surface-warm"
               min={minDateTimeLocal()}
               value={scheduledAt}
               onChange={(e) => setScheduledAt(e.target.value)}
@@ -142,7 +142,7 @@ export default function TaxiOrder({ onOrdered }: { onOrdered: (ride: ApiRide) =>
                 key={p}
                 type="button"
                 onClick={() => setPayment(p)}
-                className={`py-2.5 rounded-xl border text-xs font-mono uppercase font-bold ${payment === p ? 'border-[#39FF14] text-[#39FF14] bg-[#39FF14]/10' : 'border-white/10 text-gray-400'}`}
+                className={`py-2.5 rounded-zn-md border text-xs uppercase font-bold ${payment === p ? 'border-primary text-primary bg-surface-warm' : 'border-outline text-muted-light'}`}
               >
                 {PAYMENT_LABEL[p]}
               </button>
@@ -155,10 +155,10 @@ export default function TaxiOrder({ onOrdered }: { onOrdered: (ride: ApiRide) =>
             <div className="space-y-3">
               <div className="flex items-end justify-between">
                 <div>
-                  <p className="text-[10px] font-mono uppercase text-gray-500">Precio</p>
-                  <p className="text-3xl font-black text-[#39FF14]">{soles(quote.totalFare)}</p>
+                  <p className="text-[10px] uppercase text-muted-light">Precio</p>
+                  <p className="text-3xl font-black text-primary">{soles(quote.totalFare)}</p>
                 </div>
-                <p className="text-xs text-gray-400 font-mono text-right">{quote.distance.toFixed(1)} km · ~{Math.round(quote.duration)} min</p>
+                <p className="text-xs text-muted-light text-right">{quote.distance.toFixed(1)} km · ~{Math.round(quote.duration)} min</p>
               </div>
               <PrimaryButton busy={busy} onClick={order}>Pedir TAXI</PrimaryButton>
             </div>
@@ -168,11 +168,11 @@ export default function TaxiOrder({ onOrdered }: { onOrdered: (ride: ApiRide) =>
         ) : maxPrice !== null ? (
           <div className="space-y-3">
             <div>
-              <p className="text-[10px] font-mono uppercase text-gray-500">Precio máximo</p>
-              <p className="text-3xl font-black text-[#39FF14]">{soles(maxPrice)}</p>
-              <p className="text-[11px] text-gray-400">Este es el precio tope: nunca te cobraremos más que esto.</p>
+              <p className="text-[10px] uppercase text-muted-light">Precio máximo</p>
+              <p className="text-3xl font-black text-primary">{soles(maxPrice)}</p>
+              <p className="text-[11px] text-muted-light">Este es el precio tope: nunca te cobraremos más que esto.</p>
             </div>
-            <p className="text-xs text-gray-400 font-mono">Te confirmaremos conductor 30 min antes.</p>
+            <p className="text-xs text-muted-light">Te confirmaremos conductor 30 min antes.</p>
             <PrimaryButton busy={busy} onClick={reserve}>Reservar TAXI</PrimaryButton>
           </div>
         ) : (
@@ -183,13 +183,13 @@ export default function TaxiOrder({ onOrdered }: { onOrdered: (ride: ApiRide) =>
 
       {mode === 'programado' && reservations.length > 0 && (
         <Card>
-          <p className="text-[10px] font-mono uppercase text-gray-500 tracking-widest">Mis reservas</p>
+          <p className="text-[10px] uppercase text-muted-light tracking-widest">Mis reservas</p>
           {reservations.filter((r) => r.status !== 'cancelled').map((r) => (
-            <div key={r.id} className="space-y-1 border-b border-white/10 pb-2 last:border-0 last:pb-0">
-              <p className="text-xs text-gray-300">{new Date(r.scheduledAt).toLocaleString('es-PE')}</p>
-              <p className="text-[11px] text-gray-500">{r.originAddress} → {r.destAddress}</p>
+            <div key={r.id} className="space-y-1 border-b border-outline pb-2 last:border-0 last:pb-0">
+              <p className="text-xs text-on-surface/80">{new Date(r.scheduledAt).toLocaleString('es-PE')}</p>
+              <p className="text-[11px] text-muted-light">{r.originAddress} → {r.destAddress}</p>
               <div className="flex items-center justify-between">
-                <span className="text-[10px] font-mono uppercase text-[#39FF14]">{RESERVATION_LABEL[r.status]} · máx {soles(r.maxPrice)}</span>
+                <span className="text-[10px] uppercase text-primary">{RESERVATION_LABEL[r.status]} · máx {soles(r.maxPrice)}</span>
                 {(r.status === 'pending' || r.status === 'no_driver') && (
                   <GhostButton disabled={busy} onClick={() => cancelReservation(r.id)} className="py-1 px-2 text-[10px]">Cancelar</GhostButton>
                 )}

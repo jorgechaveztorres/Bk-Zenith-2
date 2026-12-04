@@ -11,11 +11,11 @@ import { Card, PrimaryButton, ErrorText, Row } from './ui';
 import TaxiChecklist from './TaxiChecklist';
 
 const STATUS_BADGE: Record<string, { text: string; icon: React.ReactNode; className: string }> = {
-  PENDING: { text: 'Sin enviar', icon: <FileText size={13} />, className: 'text-gray-400 border-white/10' },
-  UNDER_REVIEW: { text: 'En revisión', icon: <Clock size={13} />, className: 'text-yellow-400 border-yellow-400/40' },
-  APPROVED: { text: 'Aprobado', icon: <CheckCircle2 size={13} />, className: 'text-[#39FF14] border-[#39FF14]/40' },
-  REJECTED: { text: 'Rechazado', icon: <XCircle size={13} />, className: 'text-red-400 border-red-400/40' },
-  SUSPENDED: { text: 'Suspendido', icon: <XCircle size={13} />, className: 'text-red-400 border-red-400/40' },
+  PENDING: { text: 'Sin enviar', icon: <FileText size={13} />, className: 'text-on-primary/70 border-on-primary/20' },
+  UNDER_REVIEW: { text: 'En revisión', icon: <Clock size={13} />, className: 'text-[#B8860B] border-[#B8860B]/40' },
+  APPROVED: { text: 'Aprobado', icon: <CheckCircle2 size={13} />, className: 'text-secondary border-secondary/40' },
+  REJECTED: { text: 'Rechazado', icon: <XCircle size={13} />, className: 'text-zenith-error border-zenith-error/40' },
+  SUSPENDED: { text: 'Suspendido', icon: <XCircle size={13} />, className: 'text-zenith-error border-zenith-error/40' },
 };
 
 export default function MyDocuments() {
@@ -103,19 +103,19 @@ export default function MyDocuments() {
     };
   }, [profile?.userId, profile?.hasLicensePhoto, profile?.hasVehiclePhoto]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (loading) return <p className="text-sm text-gray-500 font-mono">Cargando…</p>;
+  if (loading) return <p className="text-sm text-on-primary/70">Cargando…</p>;
   const badge = profile ? STATUS_BADGE[profile.status] : null;
   const canEdit = profile?.status !== 'APPROVED';
 
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-[#39FF14]">
+        <div className="flex items-center gap-2 text-on-primary">
           <FileText size={22} />
-          <h2 className="text-lg font-black uppercase italic">Mis documentos</h2>
+          <h2 className="text-lg font-bold">Mis documentos</h2>
         </div>
         {badge && (
-          <span className={`text-[10px] font-mono uppercase border rounded-lg px-2 py-1 flex items-center gap-1 ${badge.className}`}>
+          <span className={`text-[10px] uppercase border rounded-zn-sm px-2 py-1 flex items-center gap-1 ${badge.className}`}>
             {badge.icon}{badge.text}
           </span>
         )}
@@ -124,37 +124,37 @@ export default function MyDocuments() {
       <ErrorText text={error} />
 
       {profile?.status === 'REJECTED' && profile.rejectionReason && (
-        <Card className="border-red-500/40">
-          <p className="text-xs text-red-400 font-mono">Motivo del rechazo: {profile.rejectionReason}</p>
-          <p className="text-xs text-gray-400">Corrige lo que haga falta y vuelve a enviar.</p>
+        <Card className="border border-zenith-error/40">
+          <p className="text-xs text-zenith-error">Motivo del rechazo: {profile.rejectionReason}</p>
+          <p className="text-xs text-muted-light">Corrige lo que haga falta y vuelve a enviar.</p>
         </Card>
       )}
 
       {profile?.status === 'UNDER_REVIEW' && (
-        <Card><p className="text-sm text-gray-400 text-center">Un admin está revisando tus documentos.</p></Card>
+        <Card><p className="text-sm text-muted-light text-center">Un admin está revisando tus documentos.</p></Card>
       )}
 
       <Card>
-        <p className="text-sm font-bold">Vehículo</p>
+        <p className="text-sm font-bold text-on-surface">Vehículo</p>
         <div className="grid grid-cols-2 gap-2">
-          <select required disabled={!canEdit} className="col-span-2 bg-white/5 border border-white/10 focus:border-[#39FF14] rounded-xl px-3 py-2.5 text-sm outline-none disabled:opacity-60" value={form.vehicleCategory} onChange={(e) => setForm((f) => ({ ...f, vehicleCategory: e.target.value }))}>
+          <select required disabled={!canEdit} className="col-span-2 bg-surface-warm border border-outline-warm focus:border-primary rounded-zn-md px-3 py-2.5 text-sm outline-none text-on-surface-warm disabled:opacity-60" value={form.vehicleCategory} onChange={(e) => setForm((f) => ({ ...f, vehicleCategory: e.target.value }))}>
             <option value="" disabled>Elige tu tipo de vehículo...</option>
             <option value="MOTO">Moto</option>
             <option value="AUTO">Auto (Taxi)</option>
           </select>
-          <input disabled={!canEdit} className="col-span-2 bg-white/5 border border-white/10 focus:border-[#39FF14] rounded-xl px-3 py-2.5 text-sm outline-none disabled:opacity-60" placeholder="Placa" value={form.vehiclePlate} onChange={(e) => setForm((f) => ({ ...f, vehiclePlate: e.target.value.toUpperCase() }))} maxLength={15} />
-          <input disabled={!canEdit} className="bg-white/5 border border-white/10 focus:border-[#39FF14] rounded-xl px-3 py-2.5 text-sm outline-none disabled:opacity-60" placeholder="Marca" value={form.vehicleBrand} onChange={(e) => setForm((f) => ({ ...f, vehicleBrand: e.target.value }))} maxLength={60} />
-          <input disabled={!canEdit} className="bg-white/5 border border-white/10 focus:border-[#39FF14] rounded-xl px-3 py-2.5 text-sm outline-none disabled:opacity-60" placeholder="Modelo" value={form.vehicleModel} onChange={(e) => setForm((f) => ({ ...f, vehicleModel: e.target.value }))} maxLength={60} />
-          <input disabled={!canEdit} className="bg-white/5 border border-white/10 focus:border-[#39FF14] rounded-xl px-3 py-2.5 text-sm outline-none disabled:opacity-60" placeholder="Año" inputMode="numeric" value={form.vehicleYear} onChange={(e) => setForm((f) => ({ ...f, vehicleYear: e.target.value }))} maxLength={4} />
-          <input disabled={!canEdit} className="bg-white/5 border border-white/10 focus:border-[#39FF14] rounded-xl px-3 py-2.5 text-sm outline-none disabled:opacity-60" placeholder="Color" value={form.vehicleColor} onChange={(e) => setForm((f) => ({ ...f, vehicleColor: e.target.value }))} maxLength={30} />
+          <input disabled={!canEdit} className="col-span-2 bg-surface-warm border border-outline-warm focus:border-primary rounded-zn-md px-3 py-2.5 text-sm outline-none text-on-surface-warm placeholder:text-muted-light disabled:opacity-60" placeholder="Placa" value={form.vehiclePlate} onChange={(e) => setForm((f) => ({ ...f, vehiclePlate: e.target.value.toUpperCase() }))} maxLength={15} />
+          <input disabled={!canEdit} className="bg-surface-warm border border-outline-warm focus:border-primary rounded-zn-md px-3 py-2.5 text-sm outline-none text-on-surface-warm placeholder:text-muted-light disabled:opacity-60" placeholder="Marca" value={form.vehicleBrand} onChange={(e) => setForm((f) => ({ ...f, vehicleBrand: e.target.value }))} maxLength={60} />
+          <input disabled={!canEdit} className="bg-surface-warm border border-outline-warm focus:border-primary rounded-zn-md px-3 py-2.5 text-sm outline-none text-on-surface-warm placeholder:text-muted-light disabled:opacity-60" placeholder="Modelo" value={form.vehicleModel} onChange={(e) => setForm((f) => ({ ...f, vehicleModel: e.target.value }))} maxLength={60} />
+          <input disabled={!canEdit} className="bg-surface-warm border border-outline-warm focus:border-primary rounded-zn-md px-3 py-2.5 text-sm outline-none text-on-surface-warm placeholder:text-muted-light disabled:opacity-60" placeholder="Año" inputMode="numeric" value={form.vehicleYear} onChange={(e) => setForm((f) => ({ ...f, vehicleYear: e.target.value }))} maxLength={4} />
+          <input disabled={!canEdit} className="bg-surface-warm border border-outline-warm focus:border-primary rounded-zn-md px-3 py-2.5 text-sm outline-none text-on-surface-warm placeholder:text-muted-light disabled:opacity-60" placeholder="Color" value={form.vehicleColor} onChange={(e) => setForm((f) => ({ ...f, vehicleColor: e.target.value }))} maxLength={30} />
         </div>
 
-        <p className="text-xs text-gray-400">Foto del vehículo con la placa visible</p>
+        <p className="text-xs text-muted-light">Foto del vehículo con la placa visible</p>
         {(vehiclePreview || savedThumb.vehicle) && (
-          <img src={vehiclePreview || savedThumb.vehicle} alt="Foto del vehículo" className="w-full max-h-40 object-cover rounded-xl border border-white/10" />
+          <img src={vehiclePreview || savedThumb.vehicle} alt="Foto del vehículo" className="w-full max-h-40 object-cover rounded-zn-md border border-outline" />
         )}
         {canEdit && (
-          <label className="flex items-center justify-center gap-2 border border-dashed border-white/20 rounded-xl py-3 text-xs text-gray-400 cursor-pointer hover:border-[#39FF14]/50">
+          <label className="flex items-center justify-center gap-2 border border-dashed border-outline-warm rounded-zn-md py-3 text-xs text-muted-light cursor-pointer hover:border-primary/50">
             <Upload size={14} />{vehicleFile.current ? vehicleFile.current.name : 'Elegir foto'}
             <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={onFile('vehicle')} />
           </label>
@@ -162,18 +162,18 @@ export default function MyDocuments() {
       </Card>
 
       <Card>
-        <p className="text-sm font-bold">Licencia / brevete</p>
-        <input disabled={!canEdit} className="w-full bg-white/5 border border-white/10 focus:border-[#39FF14] rounded-xl px-3 py-2.5 text-sm outline-none disabled:opacity-60" placeholder="Número de licencia" value={form.licenseNumber} onChange={(e) => setForm((f) => ({ ...f, licenseNumber: e.target.value }))} maxLength={30} />
+        <p className="text-sm font-bold text-on-surface">Licencia / brevete</p>
+        <input disabled={!canEdit} className="w-full bg-surface-warm border border-outline-warm focus:border-primary rounded-zn-md px-3 py-2.5 text-sm outline-none text-on-surface-warm placeholder:text-muted-light disabled:opacity-60" placeholder="Número de licencia" value={form.licenseNumber} onChange={(e) => setForm((f) => ({ ...f, licenseNumber: e.target.value }))} maxLength={30} />
         <Row label="Vence" value={
-          <input disabled={!canEdit} type="date" className="bg-white/5 border border-white/10 rounded-lg px-2 py-1 text-xs outline-none disabled:opacity-60" value={form.licenseExpiry} onChange={(e) => setForm((f) => ({ ...f, licenseExpiry: e.target.value }))} />
+          <input disabled={!canEdit} type="date" className="bg-surface-warm border border-outline-warm rounded-zn-sm px-2 py-1 text-xs outline-none text-on-surface-warm disabled:opacity-60" value={form.licenseExpiry} onChange={(e) => setForm((f) => ({ ...f, licenseExpiry: e.target.value }))} />
         } />
 
-        <p className="text-xs text-gray-400">Foto de la licencia/brevete</p>
+        <p className="text-xs text-muted-light">Foto de la licencia/brevete</p>
         {(licensePreview || savedThumb.license) && (
-          <img src={licensePreview || savedThumb.license} alt="Foto de la licencia" className="w-full max-h-40 object-cover rounded-xl border border-white/10" />
+          <img src={licensePreview || savedThumb.license} alt="Foto de la licencia" className="w-full max-h-40 object-cover rounded-zn-md border border-outline" />
         )}
         {canEdit && (
-          <label className="flex items-center justify-center gap-2 border border-dashed border-white/20 rounded-xl py-3 text-xs text-gray-400 cursor-pointer hover:border-[#39FF14]/50">
+          <label className="flex items-center justify-center gap-2 border border-dashed border-outline-warm rounded-zn-md py-3 text-xs text-muted-light cursor-pointer hover:border-primary/50">
             <Upload size={14} />{licenseFile.current ? licenseFile.current.name : 'Elegir foto'}
             <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={onFile('license')} />
           </label>
@@ -181,8 +181,8 @@ export default function MyDocuments() {
       </Card>
 
       <Card>
-        <p className="text-sm font-bold">Yape / Plin</p>
-        <input disabled={!canEdit} className="w-full bg-white/5 border border-white/10 focus:border-[#39FF14] rounded-xl px-3 py-2.5 text-sm outline-none disabled:opacity-60" placeholder="Número de celular para recibir recargas" value={form.yapePlinPhone} onChange={(e) => setForm((f) => ({ ...f, yapePlinPhone: e.target.value }))} maxLength={20} />
+        <p className="text-sm font-bold text-on-surface">Yape / Plin</p>
+        <input disabled={!canEdit} className="w-full bg-surface-warm border border-outline-warm focus:border-primary rounded-zn-md px-3 py-2.5 text-sm outline-none text-on-surface-warm placeholder:text-muted-light disabled:opacity-60" placeholder="Número de celular para recibir recargas" value={form.yapePlinPhone} onChange={(e) => setForm((f) => ({ ...f, yapePlinPhone: e.target.value }))} maxLength={20} />
       </Card>
 
       {canEdit && <PrimaryButton busy={busy} onClick={submit}>Enviar a revisión</PrimaryButton>}

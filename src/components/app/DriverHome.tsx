@@ -228,8 +228,8 @@ export default function DriverHome({ user }: { user: ApiUser }) {
 
   // ------------------------------------------------------------ Vista
   const conn = (
-    <div className="flex items-center gap-2 text-[10px] font-mono uppercase text-gray-500">
-      {live ? <Wifi size={12} className="text-[#39FF14]" /> : <WifiOff size={12} className="text-yellow-500" />}
+    <div className="flex items-center gap-2 text-xs uppercase text-on-primary/70">
+      {live ? <Wifi size={12} className="text-secondary" /> : <WifiOff size={12} className="text-secondary/60" />}
       {live ? 'Avisos al instante' : 'Avisos por consulta'}
     </div>
   );
@@ -237,9 +237,9 @@ export default function DriverHome({ user }: { user: ApiUser }) {
   if (done) {
     return (
       <Card>
-        <div className="flex items-center gap-3 text-[#39FF14]">
+        <div className="flex items-center gap-3 text-primary">
           <CheckCircle2 size={28} />
-          <h2 className="text-xl font-black uppercase italic">Pedido entregado</h2>
+          <h2 className="text-xl font-bold">Pedido entregado</h2>
         </div>
         <Row label="Cobro" value={`${soles(done.price)} · ${PAYMENT_LABEL[done.paymentMethod] || done.paymentMethod}`} />
         <PrimaryButton onClick={() => setDone(null)}>Seguir recibiendo pedidos</PrimaryButton>
@@ -253,7 +253,7 @@ export default function DriverHome({ user }: { user: ApiUser }) {
       <div className="space-y-4">
         {conn}
         <Card>
-          <p className="text-[10px] font-mono uppercase text-[#39FF14] tracking-widest">{STATUS_LABEL[ride.status]}</p>
+          <p className="text-xs uppercase font-semibold text-primary tracking-wide">{STATUS_LABEL[ride.status]}</p>
           <PlaceLine tag="Recojo" address={ride.origin.address} />
           <PlaceLine tag="Entrega" address={ride.destination.address} />
           <Row label="Cobrar" value={`${soles(ride.price)} · ${PAYMENT_LABEL[ride.paymentMethod] || ride.paymentMethod}`} />
@@ -263,7 +263,7 @@ export default function DriverHome({ user }: { user: ApiUser }) {
             <Row
               label="Recibe"
               value={ride.delivery.receptorPhone
-                ? <a className="text-[#39FF14] underline" href={`tel:${ride.delivery.receptorPhone}`}>{ride.delivery.receptorName}</a>
+                ? <a className="text-primary underline" href={`tel:${ride.delivery.receptorPhone}`}>{ride.delivery.receptorName}</a>
                 : ride.delivery.receptorName}
             />
           )}
@@ -283,13 +283,13 @@ export default function DriverHome({ user }: { user: ApiUser }) {
           {ride.status === 'WAITING_FOR_OTP' && (
             <div className="space-y-3">
               <WaitTimer rideId={ride.id} active={ride.status === 'WAITING_FOR_OTP'} />
-              <p className="text-xs text-gray-400">Pide al cliente su código de 4 dígitos para iniciar.</p>
+              <p className="text-xs text-muted-light">Pide al cliente su código de 4 dígitos para iniciar.</p>
               <input
                 value={otp}
                 onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 4))}
                 inputMode="numeric"
                 placeholder="• • • •"
-                className="w-full text-center text-3xl tracking-[0.6em] bg-white/5 border border-white/10 rounded-xl py-3 outline-none focus:border-[#39FF14]/60"
+                className="w-full text-center text-3xl tracking-[0.6em] bg-surface-warm border border-outline-warm rounded-zn-md py-3 outline-none focus:border-primary text-on-surface-warm"
               />
               <EvidenceUpload rideId={ride.id} stage="PICKUP" label="Foto del recojo" />
               <PrimaryButton busy={busy} onClick={verify}>Validar código e iniciar</PrimaryButton>
@@ -298,17 +298,17 @@ export default function DriverHome({ user }: { user: ApiUser }) {
           {ride.status === 'IN_PROGRESS' && (
             <div className="space-y-3">
               <EvidenceUpload rideId={ride.id} stage="DELIVERY" label="Foto de la entrega" />
-              <p className="text-xs text-gray-400">Pide al cliente su código de entrega (distinto del de recojo) para finalizar.</p>
+              <p className="text-xs text-muted-light">Pide al cliente su código de entrega (distinto del de recojo) para finalizar.</p>
               <input
                 value={otp}
                 onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 4))}
                 inputMode="numeric"
                 placeholder="• • • •"
-                className="w-full text-center text-3xl tracking-[0.6em] bg-white/5 border border-white/10 rounded-xl py-3 outline-none focus:border-[#39FF14]/60"
+                className="w-full text-center text-3xl tracking-[0.6em] bg-surface-warm border border-outline-warm rounded-zn-md py-3 outline-none focus:border-primary text-on-surface-warm"
               />
               <PrimaryButton busy={busy} onClick={verifyDelivery}>Validar código y finalizar</PrimaryButton>
               {cxRequested ? (
-                <p className="text-[10px] font-mono uppercase text-yellow-500 text-center">Solicitud enviada a soporte, en revisión</p>
+                <p className="text-xs uppercase text-[#B8860B] text-center">Solicitud enviada a soporte, en revisión</p>
               ) : (
                 <GhostButton disabled={busy} onClick={requestCx}>Pedir cancelación a soporte</GhostButton>
               )}
@@ -333,25 +333,25 @@ export default function DriverHome({ user }: { user: ApiUser }) {
       <Card>
         <div className="flex items-center justify-between">
           <div>
-            <p className="text-[10px] font-mono uppercase text-gray-500">Estado</p>
-            <p className={`text-lg font-black uppercase ${online ? 'text-[#39FF14]' : 'text-gray-400'}`}>
+            <p className="text-[10px] uppercase text-muted-light">Estado</p>
+            <p className={`text-lg font-bold uppercase ${online ? 'text-primary' : 'text-muted-light'}`}>
               {online ? 'Conectado' : 'Desconectado'}
             </p>
           </div>
-          <Power size={28} className={online ? 'text-[#39FF14]' : 'text-gray-600'} />
+          <Power size={28} className={online ? 'text-primary' : 'text-outline'} />
         </div>
         {online
           ? <GhostButton disabled={busy} onClick={goOffline}>Desconectarme</GhostButton>
           : <PrimaryButton busy={busy} onClick={goOnline}>Conectarme y recibir pedidos</PrimaryButton>}
-        {online && !offer && <p className="text-xs text-gray-500 font-mono">Esperando pedidos cerca de ti…</p>}
+        {online && !offer && <p className="text-xs text-muted-light">Esperando pedidos cerca de ti…</p>}
         <ErrorText text={error} />
       </Card>
 
       {offer && (
-        <Card className="border-[#39FF14]/50">
+        <Card className="border border-primary/50">
           <div className="flex items-center justify-between">
-            <p className="text-2xl font-black text-[#39FF14]">{soles(offer.price)}</p>
-            <span className="flex items-center gap-1 text-sm font-mono text-yellow-400"><Clock size={14} /> {secondsLeft}s</span>
+            <p className="text-2xl font-black text-primary">{soles(offer.price)}</p>
+            <span className="flex items-center gap-1 text-sm text-[#B8860B]"><Clock size={14} /> {secondsLeft}s</span>
           </div>
           <Row label="Al recojo" value={`${offer.distanceToPickupKm.toFixed(1)} km`} />
           {offer.tripDistanceKm !== null && <Row label="Recorrido" value={`${offer.tripDistanceKm.toFixed(1)} km`} />}

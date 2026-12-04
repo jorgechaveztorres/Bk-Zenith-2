@@ -55,7 +55,7 @@ export default function DestinationChangePanel({ rideId, myUserId, active }: { r
     const myTurn = !iAccepted;
     return (
       <Card>
-        <div className="flex items-center gap-2 text-yellow-400"><MapPinned size={16} /><p className="text-xs font-bold">Cambio de destino propuesto</p></div>
+        <div className="flex items-center gap-2 text-[#B8860B]"><MapPinned size={16} /><p className="text-xs font-bold">Cambio de destino propuesto</p></div>
         <Row label="Nuevo destino" value={req.newDestination.address} />
         {req.newPrice !== null && <Row label="Nuevo precio estimado" value={soles(req.newPrice)} />}
         <ErrorText text={error} />
@@ -65,14 +65,14 @@ export default function DestinationChangePanel({ rideId, myUserId, active }: { r
             <PrimaryButton busy={busy} onClick={() => respond(true)}><Check size={14} />Aceptar</PrimaryButton>
           </div>
         ) : (
-          <p className="text-[10px] font-mono uppercase text-gray-500 text-center">Esperando respuesta de la otra parte…</p>
+          <p className="text-[10px] uppercase text-muted-light text-center">Esperando respuesta de la otra parte…</p>
         )}
       </Card>
     );
   }
 
   if (req && req.status === 'REJECTED_ESCALATED') {
-    return <p className="text-[10px] font-mono uppercase text-yellow-500 text-center">Cambio de destino rechazado; soporte lo está revisando.</p>;
+    return <p className="text-[10px] uppercase text-[#B8860B] text-center">Cambio de destino rechazado; soporte lo está revisando.</p>;
   }
 
   return showForm ? (

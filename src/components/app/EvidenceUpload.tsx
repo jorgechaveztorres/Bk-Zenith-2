@@ -52,7 +52,7 @@ export default function EvidenceUpload({ rideId, stage, label }: { rideId: strin
       <GhostButton busy={busy} onClick={() => inputRef.current?.click()}>
         <Camera size={14} />{label}{recommended ? ' (recomendado)' : ''}
       </GhostButton>
-      {uploaded > 0 && <p className="text-[10px] font-mono uppercase text-[#39FF14] flex items-center gap-1"><Check size={11} />{uploaded} foto(s) subida(s)</p>}
+      {uploaded > 0 && <p className="text-[10px] uppercase text-primary flex items-center gap-1"><Check size={11} />{uploaded} foto(s) subida(s)</p>}
       <ErrorText text={error} />
     </div>
   );

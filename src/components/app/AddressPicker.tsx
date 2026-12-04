@@ -49,8 +49,8 @@ export default function AddressPicker({ label, value, onChange, allowGps }: Prop
 
   return (
     <div className="space-y-2">
-      <p className="text-[10px] font-mono uppercase text-gray-500 tracking-widest">{label}</p>
-      {value && <p className="text-sm bg-white/5 border border-[#39FF14]/30 rounded-xl px-3 py-2">{value.address}</p>}
+      <p className="text-[10px] uppercase text-muted-light tracking-widest">{label}</p>
+      {value && <p className="text-sm bg-surface-warm border border-primary/30 rounded-zn-md px-3 py-2 text-on-surface-warm">{value.address}</p>}
       <form
         className="flex gap-2"
         onSubmit={(e) => {
@@ -62,24 +62,24 @@ export default function AddressPicker({ label, value, onChange, allowGps }: Prop
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder="Calle y número, o un lugar"
-          className="flex-1 bg-white/5 border border-white/10 focus:border-[#39FF14]/60 rounded-xl px-3 py-2.5 text-sm outline-none"
+          className="flex-1 bg-surface-warm border border-outline-warm focus:border-primary rounded-zn-md px-3 py-2.5 text-sm outline-none text-on-surface-warm placeholder:text-muted-light"
         />
-        <button type="submit" disabled={busy || text.trim().length < 3} className="px-3 rounded-xl bg-white/10 disabled:opacity-40" aria-label="Buscar">
+        <button type="submit" disabled={busy || text.trim().length < 3} className="zn-btn-icon disabled:opacity-40" aria-label="Buscar">
           {busy ? <Loader2 size={16} className="animate-spin" /> : <Search size={16} />}
         </button>
         {allowGps && (
-          <button type="button" onClick={useGps} disabled={busy} className="px-3 rounded-xl bg-white/10 disabled:opacity-40" aria-label="Usar mi ubicación">
+          <button type="button" onClick={useGps} disabled={busy} className="zn-btn-icon disabled:opacity-40" aria-label="Usar mi ubicación">
             <LocateFixed size={16} />
           </button>
         )}
       </form>
       {results.length > 0 && (
-        <ul className="bg-black/60 border border-white/10 rounded-xl divide-y divide-white/5">
+        <ul className="bg-surface border border-outline rounded-zn-md divide-y divide-outline">
           {results.map((r) => (
             <li key={`${r.lat},${r.lng}`}>
               <button
                 type="button"
-                className="w-full text-left px-3 py-2 text-sm hover:bg-white/5"
+                className="w-full text-left px-3 py-2 text-sm text-on-surface hover:bg-surface-warm"
                 onClick={() => {
                   onChange(r);
                   setResults([]);
@@ -92,7 +92,7 @@ export default function AddressPicker({ label, value, onChange, allowGps }: Prop
           ))}
         </ul>
       )}
-      {error && <p className="text-xs text-red-400 font-mono">{error}</p>}
+      {error && <p className="text-xs text-zenith-error">{error}</p>}
     </div>
   );
 }

@@ -20,7 +20,7 @@ import DisputeForm from './DisputeForm';
 
 type Payment = 'cash' | 'yape' | 'plin';
 
-const smallInput = 'w-full bg-white/5 border border-white/10 focus:border-[#39FF14]/60 rounded-xl px-3 py-2.5 text-sm outline-none';
+const smallInput = 'w-full bg-surface-warm border border-outline-warm focus:border-primary rounded-zn-md px-3 py-2.5 text-sm outline-none text-on-surface-warm placeholder:text-muted-light';
 
 export default function PassengerHome({ user }: { user: ApiUser }) {
   const live = useRealtimeConnected();
@@ -168,21 +168,21 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
 
   // ------------------------------------------------------------ Vista
   const conn = (
-    <div className="flex items-center gap-2 text-[10px] font-mono uppercase text-gray-500">
-      {live ? <Wifi size={12} className="text-[#39FF14]" /> : <WifiOff size={12} className="text-yellow-500" />}
+    <div className="flex items-center gap-2 text-xs uppercase text-on-primary/70">
+      {live ? <Wifi size={12} className="text-secondary" /> : <WifiOff size={12} className="text-secondary/60" />}
       {live ? 'Avisos al instante' : 'Avisos por consulta'}
     </div>
   );
 
-  if (loading) return <p className="text-sm text-gray-500 font-mono">Cargando…</p>;
+  if (loading) return <p className="text-sm text-on-primary/70">Cargando…</p>;
 
   if (finished) {
     const ok = finished.status === 'COMPLETED';
     return (
       <Card>
-        <div className={`flex items-center gap-3 ${ok ? 'text-[#39FF14]' : 'text-red-400'}`}>
+        <div className={`flex items-center gap-3 ${ok ? 'text-primary' : 'text-zenith-error'}`}>
           {ok ? <CheckCircle2 size={28} /> : <XCircle size={28} />}
-          <h2 className="text-xl font-black uppercase italic">{STATUS_LABEL[finished.status]}</h2>
+          <h2 className="text-xl font-bold">{STATUS_LABEL[finished.status]}</h2>
         </div>
         <PlaceLine tag="Entrega" address={finished.destination.address} />
         {ok && <Row label="Total" value={`${soles(finished.food ? finished.food.subtotal + finished.price : finished.price)} · ${PAYMENT_LABEL[finished.paymentMethod] || finished.paymentMethod}`} />}
@@ -201,26 +201,26 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
         {conn}
         <ZenithMap origin={ride.origin} destination={ride.destination} driver={ride.driverLocation} />
         <Card>
-          <p className="text-[10px] font-mono uppercase text-[#39FF14] tracking-widest">{STATUS_LABEL[ride.status]}</p>
-          {ride.status === 'SEARCHING_DRIVER' && <p className="text-xs text-gray-400">Estamos avisando al motorizado más cercano…</p>}
+          <p className="text-xs uppercase font-semibold text-primary tracking-wide">{STATUS_LABEL[ride.status]}</p>
+          {ride.status === 'SEARCHING_DRIVER' && <p className="text-xs text-muted-light">Estamos avisando al motorizado más cercano…</p>}
           <WaitTimer rideId={ride.id} active={ride.status === 'WAITING_FOR_OTP'} />
           {showOtp && (
-            <div className="text-center bg-[#39FF14]/10 border border-[#39FF14]/40 rounded-xl py-3">
-              <p className="text-[10px] font-mono uppercase text-gray-400">Código de recojo (dáselo al motorizado)</p>
-              <p className="text-4xl font-black tracking-[0.4em] text-[#39FF14]">{ride.otpCode}</p>
+            <div className="text-center bg-surface-warm border border-outline-warm rounded-zn-md py-3">
+              <p className="text-[10px] uppercase text-muted-light">Código de recojo (dáselo al motorizado)</p>
+              <p className="text-4xl font-black tracking-[0.4em] text-primary">{ride.otpCode}</p>
             </div>
           )}
           {showDeliveryOtp && (
-            <div className="text-center bg-[#39FF14]/10 border border-[#39FF14]/40 rounded-xl py-3">
-              <p className="text-[10px] font-mono uppercase text-gray-400">Código de entrega (dalo solo al recibir el pedido)</p>
-              <p className="text-4xl font-black tracking-[0.4em] text-[#39FF14]">{ride.deliveryOtpCode}</p>
+            <div className="text-center bg-surface-warm border border-outline-warm rounded-zn-md py-3">
+              <p className="text-[10px] uppercase text-muted-light">Código de entrega (dalo solo al recibir el pedido)</p>
+              <p className="text-4xl font-black tracking-[0.4em] text-primary">{ride.deliveryOtpCode}</p>
             </div>
           )}
           {ride.driverName && (
             <Row
               label="Motorizado"
               value={ride.driverPhone
-                ? <a href={`tel:${ride.driverPhone}`} className="inline-flex items-center gap-1 text-[#39FF14] underline"><Phone size={12} />{ride.driverName}</a>
+                ? <a href={`tel:${ride.driverPhone}`} className="inline-flex items-center gap-1 text-primary underline"><Phone size={12} />{ride.driverName}</a>
                 : ride.driverName}
             />
           )}
@@ -248,7 +248,7 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
           {ride.status !== 'IN_PROGRESS' && <GhostButton disabled={busy} onClick={cancel}>Cancelar pedido</GhostButton>}
           {showCxRequest && (
             cxRequested ? (
-              <p className="text-[10px] font-mono uppercase text-yellow-500 text-center">Solicitud enviada a soporte, en revisión</p>
+              <p className="text-xs uppercase text-[#B8860B] text-center">Solicitud enviada a soporte, en revisión</p>
             ) : (
               <GhostButton disabled={busy} onClick={requestCx}>Pedir cancelación a soporte</GhostButton>
             )
@@ -268,13 +268,13 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
   return (
     <div className="space-y-4">
       {conn}
-      <div className="grid grid-cols-3 gap-2 text-xs font-mono uppercase font-bold">
+      <div className="grid grid-cols-3 gap-2 text-xs uppercase font-bold">
         {(['encomienda', 'comida', 'taxi'] as const).map((t) => (
           <button
             key={t}
             type="button"
             onClick={() => setTab(t)}
-            className={`py-2.5 rounded-xl border ${tab === t ? 'border-[#39FF14] text-[#39FF14] bg-[#39FF14]/10' : 'border-white/10 text-gray-400'}`}
+            className={`py-2.5 rounded-zn-md border ${tab === t ? 'border-primary text-primary bg-surface' : 'border-outline text-on-primary/70'}`}
           >
             {t === 'encomienda' ? 'Enviar algo' : t === 'comida' ? 'Pedir comida' : 'Taxi'}
           </button>
@@ -288,14 +288,14 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
       ) : (
       <>
       <ZenithMap origin={origin} destination={destination} onPick={pickOnMap} />
-      <div className="flex gap-2 text-[10px] font-mono uppercase">
-        <span className="text-gray-500 self-center">Tocar el mapa para:</span>
+      <div className="flex gap-2 text-[11px] uppercase">
+        <span className="text-on-primary/70 self-center">Tocar el mapa para:</span>
         {(['origin', 'destination'] as const).map((t) => (
           <button
             key={t}
             type="button"
             onClick={() => setTapTarget(t)}
-            className={`px-3 py-1.5 rounded-lg border ${tapTarget === t ? 'border-[#39FF14] text-[#39FF14] bg-[#39FF14]/10' : 'border-white/10 text-gray-400'}`}
+            className={`px-3 py-1.5 rounded-zn-sm border ${tapTarget === t ? 'border-primary text-primary bg-surface' : 'border-outline text-on-primary/70'}`}
           >
             {t === 'origin' ? 'Recojo' : 'Entrega'}
           </button>
@@ -307,7 +307,7 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
         <AddressPicker label="Entrega" value={destination} onChange={setDestination} />
 
         <div className="space-y-2">
-          <p className="text-[10px] font-mono uppercase text-gray-500 tracking-widest">Datos del envío (opcional)</p>
+          <p className="text-[10px] uppercase text-muted-light tracking-widest">Datos del envío (opcional)</p>
           <input className={smallInput} placeholder="¿Qué envías? (ej. 1 caja de zapatos)" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={200} />
           <div className="grid grid-cols-2 gap-2">
             <input className={smallInput} placeholder="Quién recibe" value={receptorName} onChange={(e) => setReceptorName(e.target.value)} maxLength={100} />
@@ -322,7 +322,7 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
               key={p}
               type="button"
               onClick={() => setPayment(p)}
-              className={`py-2.5 rounded-xl border text-xs font-mono uppercase font-bold ${payment === p ? 'border-[#39FF14] text-[#39FF14] bg-[#39FF14]/10' : 'border-white/10 text-gray-400'}`}
+              className={`py-2.5 rounded-zn-md border text-xs uppercase font-bold ${payment === p ? 'border-primary text-primary bg-surface-warm' : 'border-outline text-muted-light'}`}
             >
               {PAYMENT_LABEL[p]}
             </button>
@@ -333,10 +333,10 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
           <div className="space-y-3">
             <div className="flex items-end justify-between">
               <div>
-                <p className="text-[10px] font-mono uppercase text-gray-500">Precio</p>
-                <p className="text-3xl font-black text-[#39FF14]">{soles(quote.totalFare)}</p>
+                <p className="text-[10px] uppercase text-muted-light">Precio</p>
+                <p className="text-3xl font-black text-primary">{soles(quote.totalFare)}</p>
               </div>
-              <p className="text-xs text-gray-400 font-mono text-right">{quote.distance.toFixed(1)} km · ~{Math.round(quote.duration)} min</p>
+              <p className="text-xs text-muted-light text-right">{quote.distance.toFixed(1)} km · ~{Math.round(quote.duration)} min</p>
             </div>
             <PrimaryButton busy={busy} onClick={order}>Pedir motorizado</PrimaryButton>
           </div>

@@ -22,9 +22,9 @@ const MOVEMENT_LABEL: Record<string, string> = {
 };
 
 const TOPUP_LABEL: Record<string, { text: string; className: string }> = {
-  RECEIPT_SUBMITTED: { text: 'En revisión', className: 'text-yellow-400 border-yellow-400/40' },
-  CREDITED: { text: 'Acreditada', className: 'text-[#39FF14] border-[#39FF14]/40' },
-  REJECTED: { text: 'Rechazada', className: 'text-red-400 border-red-400/40' },
+  RECEIPT_SUBMITTED: { text: 'En revisión', className: 'text-[#B8860B] border-[#B8860B]/40' },
+  CREDITED: { text: 'Acreditada', className: 'text-primary border-primary/40' },
+  REJECTED: { text: 'Rechazada', className: 'text-zenith-error border-zenith-error/40' },
 };
 
 export default function WalletHome() {
@@ -102,28 +102,28 @@ export default function WalletHome() {
       .finally(() => setBusy(false));
   };
 
-  if (loading && !wallet) return <p className="text-sm text-gray-500 font-mono">Cargando…</p>;
+  if (loading && !wallet) return <p className="text-sm text-on-primary/70">Cargando…</p>;
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-2 text-[#39FF14]">
+      <div className="flex items-center gap-2 text-on-primary">
         <Wallet size={22} />
-        <h2 className="text-lg font-black uppercase italic">Mi billetera</h2>
+        <h2 className="text-lg font-bold">Mi billetera</h2>
       </div>
 
       <ErrorText text={error} />
 
       {wallet && (
-        <Card className={wallet.blocked ? 'border-red-500/50' : ''}>
-          <Row label="Deuda de comisión" value={<span className={wallet.cashDebt > 0 ? 'text-yellow-400' : 'text-[#39FF14]'}>{soles(wallet.cashDebt)}</span>} />
+        <Card className={wallet.blocked ? 'border border-zenith-error/50' : ''}>
+          <Row label="Deuda de comisión" value={<span className={wallet.cashDebt > 0 ? 'text-[#B8860B]' : 'text-primary'}>{soles(wallet.cashDebt)}</span>} />
           <Row label="Comisión acumulada" value={soles(wallet.accumulatedCommission)} />
           {wallet.isInFreePeriod && wallet.freeUntil && (
-            <p className="text-xs text-[#39FF14] font-mono flex items-center gap-1.5">
+            <p className="text-xs text-primary flex items-center gap-1.5">
               <Clock size={13} /> Sin comisión hasta el {new Date(wallet.freeUntil).toLocaleDateString('es-PE', { day: '2-digit', month: 'short' })}
             </p>
           )}
           {wallet.blocked && (
-            <p className="text-xs text-red-400 font-mono flex items-center gap-1.5">
+            <p className="text-xs text-zenith-error flex items-center gap-1.5">
               <AlertTriangle size={13} /> Deuda sobre S/ {wallet.debtLimit.toFixed(2)}: no puedes conectarte hasta recargar.
             </p>
           )}
@@ -131,14 +131,14 @@ export default function WalletHome() {
       )}
 
       <Card>
-        <p className="text-sm font-bold">Recargar por Yape</p>
-        <p className="text-xs text-gray-400">Yapea a la cuenta de Zénith y escribe aquí el número de operación. Un admin la revisa y la acredita contra tu deuda.</p>
+        <p className="text-sm font-bold text-on-surface">Recargar por Yape</p>
+        <p className="text-xs text-muted-light">Yapea a la cuenta de Zénith y escribe aquí el número de operación. Un admin la revisa y la acredita contra tu deuda.</p>
         {hasPending ? (
-          <p className="text-xs text-yellow-400 font-mono">Ya tienes una recarga esperando revisión.</p>
+          <p className="text-xs text-[#B8860B]">Ya tienes una recarga esperando revisión.</p>
         ) : (
           <div className="space-y-2">
             <input
-              className="w-full bg-white/5 border border-white/10 focus:border-[#39FF14] rounded-xl px-3 py-2.5 text-sm outline-none"
+              className="w-full bg-surface-warm border border-outline-warm focus:border-primary rounded-zn-md px-3 py-2.5 text-sm outline-none text-on-surface-warm placeholder:text-muted-light"
               placeholder="Monto (S/)"
               inputMode="decimal"
               value={amount}
@@ -150,13 +150,13 @@ export default function WalletHome() {
                 <PrimaryButton busy={culqiBusy} onClick={payWithCulqi}>
                   <CreditCard size={16} /> Pagar con Yape o tarjeta
                 </PrimaryButton>
-                <p className="text-[10px] text-gray-500 text-center">Se acredita al instante. Se descuenta una comisión del cobro.</p>
-                <p className="text-[10px] text-gray-600 text-center">— o si prefieres, Yape manual abajo —</p>
+                <p className="text-[10px] text-muted-light text-center">Se acredita al instante. Se descuenta una comisión del cobro.</p>
+                <p className="text-[10px] text-muted-light/70 text-center">— o si prefieres, Yape manual abajo —</p>
               </>
             )}
 
             <input
-              className="w-full bg-white/5 border border-white/10 focus:border-[#39FF14] rounded-xl px-3 py-2.5 text-sm outline-none"
+              className="w-full bg-surface-warm border border-outline-warm focus:border-primary rounded-zn-md px-3 py-2.5 text-sm outline-none text-on-surface-warm placeholder:text-muted-light"
               placeholder="Número de operación Yape"
               value={operationNumber}
               onChange={(e) => setOperationNumber(e.target.value)}
@@ -169,18 +169,18 @@ export default function WalletHome() {
 
       {topups.length > 0 && (
         <Card>
-          <p className="text-sm font-bold">Mis recargas</p>
+          <p className="text-sm font-bold text-on-surface">Mis recargas</p>
           <div className="space-y-2">
             {topups.map((t) => {
               const label = TOPUP_LABEL[t.status];
               return (
-                <div key={t.id} className="flex items-center justify-between gap-3 text-sm border-b border-white/5 pb-2 last:border-0 last:pb-0">
+                <div key={t.id} className="flex items-center justify-between gap-3 text-sm border-b border-outline pb-2 last:border-0 last:pb-0">
                   <div>
-                    <p className="font-medium">{soles(t.requestedAmount)}{t.paymentMethod === 'CULQI' && <span className="text-gray-500 font-mono text-[10px] ml-1">(Culqi, cobro {soles(t.grossAmount ?? t.requestedAmount)})</span>}</p>
-                    <p className="text-[10px] text-gray-500 font-mono">{new Date(t.createdAt).toLocaleDateString('es-PE')}{t.operationNumber ? ` · Op. ${t.operationNumber}` : ''}</p>
-                    {t.status === 'REJECTED' && t.rejectionReason && <p className="text-[10px] text-red-400 font-mono">{t.rejectionReason}</p>}
+                    <p className="font-medium text-on-surface">{soles(t.requestedAmount)}{t.paymentMethod === 'CULQI' && <span className="text-muted-light text-[10px] ml-1">(Culqi, cobro {soles(t.grossAmount ?? t.requestedAmount)})</span>}</p>
+                    <p className="text-[10px] text-muted-light">{new Date(t.createdAt).toLocaleDateString('es-PE')}{t.operationNumber ? ` · Op. ${t.operationNumber}` : ''}</p>
+                    {t.status === 'REJECTED' && t.rejectionReason && <p className="text-[10px] text-zenith-error">{t.rejectionReason}</p>}
                   </div>
-                  <span className={`text-[10px] font-mono uppercase border rounded-lg px-2 py-1 shrink-0 ${label?.className || 'text-gray-400 border-white/10'}`}>
+                  <span className={`text-[10px] uppercase border rounded-zn-sm px-2 py-1 shrink-0 ${label?.className || 'text-muted-light border-outline'}`}>
                     {label?.text || t.status}
                   </span>
                 </div>
@@ -192,15 +192,15 @@ export default function WalletHome() {
 
       {movements.length > 0 && (
         <Card>
-          <p className="text-sm font-bold">Movimientos</p>
+          <p className="text-sm font-bold text-on-surface">Movimientos</p>
           <div className="space-y-2">
             {movements.map((m) => (
-              <div key={m.id} className="flex items-center justify-between gap-3 text-sm border-b border-white/5 pb-2 last:border-0 last:pb-0">
+              <div key={m.id} className="flex items-center justify-between gap-3 text-sm border-b border-outline pb-2 last:border-0 last:pb-0">
                 <div>
-                  <p className="font-medium">{MOVEMENT_LABEL[m.type] || m.type}</p>
-                  <p className="text-[10px] text-gray-500 font-mono">{new Date(m.createdAt).toLocaleDateString('es-PE')}</p>
+                  <p className="font-medium text-on-surface">{MOVEMENT_LABEL[m.type] || m.type}</p>
+                  <p className="text-[10px] text-muted-light">{new Date(m.createdAt).toLocaleDateString('es-PE')}</p>
                 </div>
-                <span className={`font-mono text-sm shrink-0 flex items-center gap-1 ${m.type === 'topup_yape' ? 'text-[#39FF14]' : 'text-yellow-400'}`}>
+                <span className={`text-sm shrink-0 flex items-center gap-1 ${m.type === 'topup_yape' ? 'text-primary' : 'text-[#B8860B]'}`}>
                   {m.type === 'topup_yape' ? <Check size={12} /> : <X size={12} />}
                   {soles(m.amount)}
                 </span>

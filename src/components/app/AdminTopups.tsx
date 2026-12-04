@@ -65,13 +65,13 @@ export default function AdminTopups() {
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-3 gap-1 text-[9px] font-mono uppercase font-bold">
+      <div className="grid grid-cols-3 gap-1 text-[9px] uppercase font-bold">
         {TABS.map((t) => (
           <button
             key={t.key}
             type="button"
             onClick={() => setTab(t.key)}
-            className={`py-2 rounded-lg border ${tab === t.key ? 'border-[#39FF14] text-[#39FF14] bg-[#39FF14]/10' : 'border-white/10 text-gray-400'}`}
+            className={`py-2 rounded-zn-sm border ${tab === t.key ? 'border-primary text-primary bg-surface' : 'border-outline text-on-primary/70'}`}
           >
             {t.label}
           </button>
@@ -81,9 +81,9 @@ export default function AdminTopups() {
       <ErrorText text={error} />
 
       {loading ? (
-        <p className="text-sm text-gray-500 font-mono">Cargando…</p>
+        <p className="text-sm text-on-primary/70">Cargando…</p>
       ) : topups.length === 0 ? (
-        <Card><p className="text-sm text-gray-400 text-center">No hay recargas en este estado.</p></Card>
+        <Card><p className="text-sm text-muted-light text-center">No hay recargas en este estado.</p></Card>
       ) : (
         <div className="space-y-3">
           {topups.map((t) => (
@@ -91,15 +91,15 @@ export default function AdminTopups() {
               <Card>
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="font-bold text-sm truncate">{t.driverName}</p>
-                    {t.driverPhone && <p className="text-xs text-gray-400">{t.driverPhone}</p>}
+                    <p className="font-bold text-sm truncate text-on-surface">{t.driverName}</p>
+                    {t.driverPhone && <p className="text-xs text-muted-light">{t.driverPhone}</p>}
                   </div>
-                  <p className="font-black text-lg text-[#39FF14] shrink-0">{soles(t.requestedAmount)}</p>
+                  <p className="font-black text-lg text-primary shrink-0">{soles(t.requestedAmount)}</p>
                 </div>
                 {t.operationNumber && <Row label="Nº de operación" value={t.operationNumber} />}
                 <Row label="Pedida" value={new Date(t.createdAt).toLocaleString('es-PE')} />
                 {t.status === 'REJECTED' && t.rejectionReason && (
-                  <p className="text-xs text-red-400 font-mono">Motivo: {t.rejectionReason}</p>
+                  <p className="text-xs text-zenith-error">Motivo: {t.rejectionReason}</p>
                 )}
 
                 {t.status === 'RECEIPT_SUBMITTED' && (
@@ -107,7 +107,7 @@ export default function AdminTopups() {
                     <div className="space-y-2">
                       <input
                         autoFocus
-                        className="w-full bg-white/5 border border-red-400/40 focus:border-red-400 rounded-xl px-3 py-2.5 text-sm outline-none"
+                        className="w-full bg-surface-warm border border-zenith-error/40 focus:border-zenith-error rounded-zn-md px-3 py-2.5 text-sm outline-none text-on-surface-warm"
                         placeholder="Motivo del rechazo (ej. no se ve el Yape)"
                         value={reason}
                         onChange={(e) => setReason(e.target.value)}
@@ -115,7 +115,7 @@ export default function AdminTopups() {
                       />
                       <div className="grid grid-cols-2 gap-2">
                         <GhostButton onClick={() => { setRejecting(null); setReason(''); }}>Cancelar</GhostButton>
-                        <PrimaryButton busy={busyId === t.id} className="!bg-red-500 hover:!bg-red-600" onClick={() => confirmReject(t.id)}>
+                        <PrimaryButton busy={busyId === t.id} className="!bg-zenith-error" onClick={() => confirmReject(t.id)}>
                           Confirmar rechazo
                         </PrimaryButton>
                       </div>

@@ -18,12 +18,12 @@ const onlyDigits = (v: string, max: number) => v.replace(/\D/g, '').slice(0, max
 const validEmail = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
 
 const inputCls =
-  'w-full bg-white/5 border border-white/10 focus:border-[#39FF14]/60 rounded-xl pl-11 pr-4 py-3.5 text-white placeholder-gray-500 outline-none transition-colors';
+  'w-full bg-surface-warm border border-outline-warm focus:border-primary rounded-zn-md pl-11 pr-4 py-3.5 text-on-surface-warm placeholder:text-muted-light outline-none transition-colors';
 
 function Field({ icon, ...props }: React.InputHTMLAttributes<HTMLInputElement> & { icon: React.ReactNode }) {
   return (
     <label className="relative block">
-      <span className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-500">{icon}</span>
+      <span className="absolute left-4 top-1/2 -translate-y-1/2 text-muted-light">{icon}</span>
       <input {...props} className={inputCls} />
     </label>
   );
@@ -124,18 +124,18 @@ export default function PhoneAuth({ onSignedIn }: Props) {
   return (
     <div className="max-w-md mx-auto">
       <div className="text-center mb-8">
-        <h1 className="text-5xl font-black tracking-tighter italic uppercase">Zénith</h1>
-        <p className="text-gray-500 font-mono text-[11px] uppercase tracking-[0.3em] mt-2">Delivery en Trujillo</p>
+        <h1 className="text-5xl font-bold tracking-tight text-on-primary">Zénith</h1>
+        <p className="text-on-primary/70 text-[11px] uppercase tracking-[0.3em] mt-2">Delivery en Trujillo</p>
       </div>
 
-      <form onSubmit={submit} className="hud-card p-6 sm:p-8 space-y-4 border border-white/10 rounded-2xl">
+      <form onSubmit={submit} className="zn-card p-6 sm:p-8 space-y-4">
         <div className="flex items-center gap-3 mb-2">
           {mode !== 'login' && (
-            <button type="button" onClick={() => go('login')} className="p-2 -ml-2 text-gray-400 hover:text-white" aria-label="Volver">
+            <button type="button" onClick={() => go('login')} className="p-2 -ml-2 text-muted-light hover:text-on-surface" aria-label="Volver">
               <ArrowLeft size={18} />
             </button>
           )}
-          <h2 className="text-xl font-black uppercase italic">{title[mode]}</h2>
+          <h2 className="text-xl font-bold text-on-surface">{title[mode]}</h2>
         </div>
 
         <Field
@@ -189,8 +189,8 @@ export default function PhoneAuth({ onSignedIn }: Props) {
                   key={value}
                   type="button"
                   onClick={() => setRole(value)}
-                  className={`flex flex-col items-center gap-1 py-3 rounded-xl border text-xs font-mono uppercase font-bold transition-all ${
-                    role === value ? 'bg-[#39FF14]/15 border-[#39FF14] text-[#39FF14]' : 'bg-white/5 border-white/10 text-gray-400'
+                  className={`flex flex-col items-center gap-1 py-3 rounded-zn-md border text-xs uppercase font-bold transition-all ${
+                    role === value ? 'bg-surface-warm border-primary text-primary' : 'bg-surface border-outline text-muted-light'
                   }`}
                 >
                   {icon}
@@ -212,22 +212,22 @@ export default function PhoneAuth({ onSignedIn }: Props) {
           />
         )}
 
-        {info && <p className="text-xs text-[#39FF14] font-mono">{info}</p>}
-        {error && <p className="text-xs text-red-400 font-mono">{error}</p>}
+        {info && <p className="text-xs text-primary">{info}</p>}
+        {error && <p className="text-xs text-zenith-error">{error}</p>}
 
         <button
           type="submit"
           disabled={busy}
-          className="w-full bg-[#39FF14] hover:bg-[#32e012] disabled:opacity-60 text-black py-3.5 rounded-xl font-mono text-sm font-black uppercase tracking-wider flex items-center justify-center gap-2"
+          className="zn-btn-primary w-full gap-2"
         >
           {busy && <Loader2 size={16} className="animate-spin" />}
           {cta[mode]}
         </button>
 
         {mode === 'login' && (
-          <div className="flex justify-between pt-2 text-xs font-mono">
-            <button type="button" onClick={() => go('forgot')} className="text-gray-400 hover:text-white">Olvidé mi clave</button>
-            <button type="button" onClick={() => go('register')} className="text-[#39FF14] hover:underline">Crear cuenta</button>
+          <div className="flex justify-between pt-2 text-xs">
+            <button type="button" onClick={() => go('forgot')} className="text-muted-light hover:text-on-surface">Olvidé mi clave</button>
+            <button type="button" onClick={() => go('register')} className="text-primary hover:underline">Crear cuenta</button>
           </div>
         )}
         {(mode === 'register-code' || mode === 'forgot-code') && (
@@ -238,7 +238,7 @@ export default function PhoneAuth({ onSignedIn }: Props) {
               const r = mode === 'register-code' ? await AuthApi.startRegistration(email) : await AuthApi.startPasswordReset(email);
               setInfo(r.message);
             })}
-            className="w-full text-xs font-mono text-gray-400 hover:text-white pt-1"
+            className="w-full text-xs text-muted-light hover:text-on-surface pt-1"
           >
             Reenviar código
           </button>

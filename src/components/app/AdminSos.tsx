@@ -82,14 +82,14 @@ export default function AdminSos() {
   return (
     <div className="space-y-6">
       <div>
-        <h3 className="text-sm font-black uppercase text-red-400 mb-2">Eventos SOS</h3>
-        <div className="grid grid-cols-2 gap-1 text-[9px] font-mono uppercase font-bold mb-3">
+        <h3 className="text-sm font-bold uppercase text-zenith-error mb-2">Eventos SOS</h3>
+        <div className="grid grid-cols-2 gap-1 text-[9px] uppercase font-bold mb-3">
           {TABS.map((t) => (
             <button
               key={t.key}
               type="button"
               onClick={() => setTab(t.key)}
-              className={`py-2 rounded-lg border ${tab === t.key ? 'border-red-400 text-red-400 bg-red-400/10' : 'border-white/10 text-gray-400'}`}
+              className={`py-2 rounded-zn-sm border ${tab === t.key ? 'border-zenith-error text-zenith-error bg-surface' : 'border-outline text-on-primary/70'}`}
             >
               {t.label}
             </button>
@@ -99,9 +99,9 @@ export default function AdminSos() {
         <ErrorText text={error} />
 
         {loading ? (
-          <p className="text-sm text-gray-500 font-mono">Cargando…</p>
+          <p className="text-sm text-on-primary/70">Cargando…</p>
         ) : events.length === 0 ? (
-          <Card><p className="text-sm text-gray-400 text-center">No hay eventos en este estado.</p></Card>
+          <Card><p className="text-sm text-muted-light text-center">No hay eventos en este estado.</p></Card>
         ) : (
           <div className="space-y-3">
             {events.map((e) => (
@@ -113,7 +113,7 @@ export default function AdminSos() {
                   <Row label="Ubicación" value={`${e.lat.toFixed(5)}, ${e.lng.toFixed(5)}`} />
                   {e.comment && <Row label="Comentario" value={e.comment} />}
                   <Row label="Reportado" value={new Date(e.createdAt).toLocaleString('es-PE')} />
-                  {e.resolved && e.resolutionNote && <p className="text-xs text-gray-400 font-mono">Nota: {e.resolutionNote}</p>}
+                  {e.resolved && e.resolutionNote && <p className="text-xs text-muted-light">Nota: {e.resolutionNote}</p>}
                   {e.resolved && e.resolvedAt && <Row label="Atendida" value={new Date(e.resolvedAt).toLocaleString('es-PE')} />}
 
                   {!e.resolved && (
@@ -121,7 +121,7 @@ export default function AdminSos() {
                       <div className="space-y-2">
                         <input
                           autoFocus
-                          className="w-full bg-white/5 border border-white/20 focus:border-[#39FF14]/60 rounded-xl px-3 py-2.5 text-sm outline-none"
+                          className="w-full bg-surface-warm border border-outline-warm focus:border-primary rounded-zn-md px-3 py-2.5 text-sm outline-none text-on-surface-warm"
                           placeholder="Nota de atención (opcional)"
                           value={note}
                           onChange={(ev) => setNote(ev.target.value)}
@@ -146,20 +146,20 @@ export default function AdminSos() {
       </div>
 
       <div>
-        <h3 className="text-sm font-black uppercase text-[#39FF14] mb-2">Leer chat de un pedido</h3>
+        <h3 className="text-sm font-bold uppercase text-on-primary mb-2">Leer chat de un pedido</h3>
         <div className="flex gap-2 mb-3">
           <input
             value={rideIdLookup}
             onChange={(e) => setRideIdLookup(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter') void lookupChat(); }}
             placeholder="ID del pedido"
-            className="flex-1 bg-white/5 border border-white/10 focus:border-[#39FF14]/60 rounded-xl px-3 py-2.5 text-sm outline-none font-mono"
+            className="flex-1 bg-surface border border-outline focus:border-primary rounded-zn-md px-3 py-2.5 text-sm outline-none text-on-surface"
           />
           <button
             type="button"
             disabled={chatBusy}
             onClick={lookupChat}
-            className="shrink-0 bg-[#39FF14] disabled:opacity-50 text-black px-4 rounded-xl flex items-center justify-center"
+            className="shrink-0 bg-secondary disabled:opacity-50 text-on-secondary px-4 rounded-zn-md flex items-center justify-center"
           >
             <Search size={16} />
           </button>
@@ -168,12 +168,12 @@ export default function AdminSos() {
         {chatMessages && (
           <Card>
             {chatMessages.length === 0 ? (
-              <p className="text-sm text-gray-400 text-center">Este pedido no tiene mensajes.</p>
+              <p className="text-sm text-muted-light text-center">Este pedido no tiene mensajes.</p>
             ) : (
               <div className="space-y-1.5 max-h-72 overflow-y-auto">
                 {chatMessages.map((m) => (
-                  <div key={m.id} className="text-xs bg-white/5 rounded-lg px-2.5 py-1.5">
-                    <p className="text-[10px] font-mono uppercase text-gray-500">{ROLE_LABEL[m.senderRole] || m.senderRole} · {new Date(m.createdAt).toLocaleString('es-PE')}</p>
+                  <div key={m.id} className="text-xs bg-surface-warm rounded-zn-sm px-2.5 py-1.5 text-on-surface-warm">
+                    <p className="text-[10px] uppercase text-muted-light">{ROLE_LABEL[m.senderRole] || m.senderRole} · {new Date(m.createdAt).toLocaleString('es-PE')}</p>
                     <p>{m.message}</p>
                   </div>
                 ))}
