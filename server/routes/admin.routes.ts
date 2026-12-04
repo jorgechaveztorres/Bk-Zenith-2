@@ -49,6 +49,84 @@ router.post('/drivers/:id/reject', handle(async (req) => ({
   driver: await AdminService.reject(req.params.id, uid(req), String(req.body?.reason || '')),
 })));
 
+// --------------------------------------------------------------- Usuarios (clientes y motorizados)
+router.get('/users', handle(async (req) => {
+  const role = req.query.role === 'driver' ? 'driver' : req.query.role === 'passenger' ? 'passenger' : undefined;
+  const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+  const blockedOnly = req.query.blockedOnly === '1';
+  return { users: await AdminService.listUsers({ role, search, blockedOnly }) };
+}));
+
+router.post('/users/:id/block', handle(async (req) => ({
+  user: await AdminService.blockUser(req.params.id, uid(req), req.body?.reason),
+})));
+
+router.post('/users/:id/unblock', handle(async (req) => ({
+  user: await AdminService.unblockUser(req.params.id, uid(req)),
+})));
+
+// --------------------------------------------------------------- Seguimiento GPS en vivo
+router.get('/drivers/live', handle(async () => ({
+  drivers: await AdminService.listLiveDrivers(),
+})));
+
+// --------------------------------------------------------------- Resumen (dashboard)
+router.get('/dashboard', handle(async () => ({
+  summary: await AdminService.getDashboardSummary(),
+})));
+
+// --------------------------------------------------------------- Historial completo de pedidos
+router.get('/rides', handle(async (req) => ({
+  rides: await AdminService.listRides({
+    status: typeof req.query.status === 'string' ? req.query.status : undefined,
+    search: typeof req.query.search === 'string' ? req.query.search : undefined,
+  }),
+})));
+
+// --------------------------------------------------------------- Ajustes de la app
+router.get('/settings', handle(async () => ({
+  settings: await AdminService.listSettings(),
+})));
+
+router.post('/settings/:key', handle(async (req) => ({
+  setting: await AdminService.updateSetting(req.params.key, String(req.body?.value ?? ''), uid(req)),
+})));
+
+// --------------------------------------------------------------- Restaurantes (moderación)
+router.get('/restaurants', handle(async () => ({
+  restaurants: await AdminService.listRestaurants(),
+})));
+
+router.post('/restaurants/:id/activate', handle(async (req) => ({
+  restaurant: await AdminService.setRestaurantActive(req.params.id, true, uid(req)),
+})));
+
+router.post('/restaurants/:id/deactivate', handle(async (req) => ({
+  restaurant: await AdminService.setRestaurantActive(req.params.id, false, uid(req)),
+})));
+
+// --------------------------------------------------------------- Finanzas
+router.get('/wallets/debts', handle(async () => ({
+  debts: await AdminService.listWalletDebts(),
+})));
+
+router.get('/bank-movements', handle(async () => ({
+  movements: await AdminService.listBankMovements(),
+})));
+
+router.get('/tips/custody', handle(async () => ({
+  drivers: await AdminService.listCustodyTips(),
+})));
+
+// --------------------------------------------------------------- Bitácora de auditoría
+router.get('/audit-logs', handle(async (req) => ({
+  logs: await AdminService.listAuditLogs({
+    actorId: typeof req.query.actorId === 'string' ? req.query.actorId : undefined,
+    targetType: typeof req.query.targetType === 'string' ? req.query.targetType : undefined,
+    search: typeof req.query.search === 'string' ? req.query.search : undefined,
+  }),
+})));
+
 /** Depósito del lunes: liquida las propinas en custodia acumuladas del motorizado. */
 router.post('/tips/:driverId/settle-custody', handle(async (req) => ({
   amount: await TipService.settleCustodyTips(req.params.driverId, uid(req)),
@@ -77,6 +155,10 @@ router.post('/cancellation-requests/:id/resolve', handle(async (req) => ({
 })));
 
 // --------------------------------------------------- Chat (lectura de soporte)
+router.get('/chats/active', handle(async () => ({
+  threads: await ChatService.listActiveThreads(),
+})));
+
 router.get('/rides/:rideId/chat-messages', handle(async (req) =>
   ChatService.list(req.params.rideId, uid(req), true)
 ));

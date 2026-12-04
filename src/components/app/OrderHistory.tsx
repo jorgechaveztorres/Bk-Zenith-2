@@ -32,7 +32,7 @@ function RateRide({ rideId, onRated }: { rideId: string; onRated: (ride: ApiRide
 
   return (
     <div className="pt-1 space-y-2">
-      <p className="text-xs text-muted-light">¿Cómo te fue con el motorizado?</p>
+      <p className="text-xs text-muted-light">¿Cómo te fue con el conductor?</p>
       <div className="flex items-center gap-1">
         {[1, 2, 3, 4, 5].map((n) => (
           <button
@@ -64,7 +64,7 @@ function RateRide({ rideId, onRated }: { rideId: string; onRated: (ride: ApiRide
 const STATUS_BADGE: Record<string, { text: string; className: string }> = {
   COMPLETED: { text: 'Entregado', className: 'text-primary border-primary/40' },
   CANCELLED: { text: 'Cancelado', className: 'text-zenith-error border-zenith-error/40' },
-  EXPIRED: { text: 'Sin motorizado', className: 'text-[#B8860B] border-[#B8860B]/40' },
+  EXPIRED: { text: 'Sin conductor', className: 'text-[#B8860B] border-[#B8860B]/40' },
 };
 
 const fmtDate = (iso: string) =>
@@ -178,7 +178,7 @@ export default function OrderHistory({ isDriver }: { isDriver: boolean }) {
                       )}
                       {!isDriver && r.driverName && (
                         <p className="flex justify-between text-muted-light">
-                          <span>Motorizado</span>
+                          <span>Conductor</span>
                           <span>{r.driverName}</span>
                         </p>
                       )}

@@ -6,6 +6,7 @@
 import type { RowDataPacket } from 'mysql2/promise';
 import { getPool } from '../config/mysql';
 import { HttpError } from './http-error';
+import { clearSettingsCache } from './settings.service';
 
 export type DriverReviewStatus = 'PENDING' | 'UNDER_REVIEW' | 'APPROVED' | 'REJECTED' | 'SUSPENDED';
 export type VehicleCategory = 'MOTO' | 'AUTO';
@@ -36,7 +37,127 @@ export interface DriverApplicationView {
   rating: number;
 }
 
+export interface UserAccountView {
+  id: string;
+  fullName: string;
+  email: string | null;
+  phone: string | null;
+  dni: string | null;
+  role: 'passenger' | 'driver';
+  isBlocked: boolean;
+  kycStatus: string;
+  rating: number;
+  pendingDebt: number;
+  createdAt: string;
+}
+
+export interface LiveDriverView {
+  driverId: string;
+  fullName: string;
+  phone: string | null;
+  status: 'AVAILABLE' | 'BUSY';
+  currentRideId: string | null;
+  lat: number;
+  lng: number;
+  heading: number | null;
+  speedKmh: number | null;
+  city: string | null;
+  lastActive: string;
+}
+
+export interface DashboardSummary {
+  ridesToday: number;
+  revenueToday: number;
+  activeDrivers: number;
+  pendingDriverApprovals: number;
+  pendingTopups: number;
+  openSosEvents: number;
+  pendingCancellations: number;
+  pendingWaitEscalations: number;
+}
+
+export interface RideListItem {
+  id: string;
+  status: string;
+  orderType: string | null;
+  passengerName: string | null;
+  driverName: string | null;
+  protectedPrice: number;
+  originAddress: string;
+  destinationAddress: string;
+  createdAt: string;
+}
+
+export interface AppSettingView {
+  key: string;
+  value: string;
+  description: string | null;
+  updatedAt: string;
+}
+
+export interface RestaurantAdminView {
+  id: string;
+  name: string;
+  address: string;
+  phone: string | null;
+  city: string | null;
+  isOpen: boolean;
+  isActive: boolean;
+  createdAt: string;
+}
+
+export interface WalletDebtView {
+  driverId: string;
+  fullName: string;
+  phone: string | null;
+  cashDebt: number;
+  availableBalance: number;
+  tipCustodyPending: number;
+}
+
+export interface BankMovementView {
+  id: string;
+  source: string;
+  amount: number;
+  payerName: string;
+  operationNumber: string | null;
+  status: string;
+  confirmedAt: string;
+}
+
+export interface CustodyTipDriverView {
+  driverId: string;
+  fullName: string;
+  phone: string | null;
+  tipCustodyPending: number;
+}
+
+export interface AuditLogView {
+  id: string;
+  actorId: string | null;
+  actorRole: string | null;
+  action: string;
+  targetType: string | null;
+  targetId: string | null;
+  details: Record<string, unknown> | null;
+  createdAt: string;
+}
+
 const toIso = (v: unknown): string | null => (v instanceof Date ? v.toISOString() : v ? String(v) : null);
+
+const toUserView = (r: RowDataPacket): UserAccountView => ({
+  id: String(r.id),
+  fullName: String(r.full_name),
+  email: r.email ?? null,
+  phone: r.phone ?? null,
+  dni: r.dni ?? null,
+  role: r.role as 'passenger' | 'driver',
+  isBlocked: Boolean(r.is_blocked),
+  kycStatus: String(r.kyc_status),
+  rating: Number(r.rating ?? 5),
+  pendingDebt: Number(r.pending_debt ?? 0),
+  createdAt: toIso(r.created_at) || '',
+});
 
 const toView = (r: RowDataPacket): DriverApplicationView => ({
   userId: String(r.user_id),
@@ -125,5 +246,251 @@ export class AdminService {
   static async listAdminIds(): Promise<string[]> {
     const [rows] = await getPool().query<RowDataPacket[]>('SELECT id FROM users WHERE is_admin = 1');
     return rows.map((r) => String(r.id));
+  }
+
+  /** Lista de cuentas (clientes y/o motorizados) para el panel "Usuarios". No incluye admins. */
+  static async listUsers(opts: { role?: 'passenger' | 'driver'; search?: string; blockedOnly?: boolean }): Promise<UserAccountView[]> {
+    const pool = getPool();
+    const conditions: string[] = ['is_admin = 0'];
+    const params: unknown[] = [];
+    if (opts.role) { conditions.push('role = ?'); params.push(opts.role); }
+    if (opts.blockedOnly) { conditions.push('is_blocked = 1'); }
+    if (opts.search?.trim()) {
+      conditions.push('(full_name LIKE ? OR phone LIKE ? OR email LIKE ? OR dni LIKE ?)');
+      const like = `%${opts.search.trim()}%`;
+      params.push(like, like, like, like);
+    }
+    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+    const [rows] = await pool.query<RowDataPacket[]>(
+      `SELECT id, full_name, email, phone, dni, role, is_blocked, kyc_status, rating, pending_debt, created_at
+       FROM users ${where} ORDER BY created_at DESC LIMIT 200`,
+      params
+    );
+    return rows.map(toUserView);
+  }
+
+  static async blockUser(userId: string, adminId: string, reason?: string): Promise<UserAccountView> {
+    const pool = getPool();
+    const [res] = await pool.execute(`UPDATE users SET is_blocked = 1 WHERE id = ? AND is_admin = 0`, [userId]);
+    if ((res as { affectedRows: number }).affectedRows === 0) throw new HttpError(404, 'Usuario no encontrado.');
+    await audit(adminId, 'USER_BLOCKED', userId, { reason: reason?.trim() || null });
+    const [rows] = await pool.query<RowDataPacket[]>(
+      `SELECT id, full_name, email, phone, dni, role, is_blocked, kyc_status, rating, pending_debt, created_at FROM users WHERE id = ?`,
+      [userId]
+    );
+    return toUserView(rows[0]);
+  }
+
+  /** Posiciones en vivo de todos los conductores conectados (tabla drivers_online), para el mapa del panel. */
+  static async listLiveDrivers(): Promise<LiveDriverView[]> {
+    const [rows] = await getPool().query<RowDataPacket[]>(
+      `SELECT d.driver_id, d.status, d.current_ride_id, d.lat, d.lng, d.heading, d.speed_kmh, d.city, d.last_active,
+              u.full_name, u.phone
+       FROM drivers_online d JOIN users u ON u.id = d.driver_id
+       WHERE d.status != 'OFFLINE'
+       ORDER BY d.last_active DESC`
+    );
+    return rows.map((r) => ({
+      driverId: String(r.driver_id),
+      fullName: String(r.full_name),
+      phone: r.phone ?? null,
+      status: r.status as 'AVAILABLE' | 'BUSY',
+      currentRideId: r.current_ride_id ?? null,
+      lat: Number(r.lat),
+      lng: Number(r.lng),
+      heading: r.heading ?? null,
+      speedKmh: r.speed_kmh !== null ? Number(r.speed_kmh) : null,
+      city: r.city ?? null,
+      lastActive: toIso(r.last_active) || '',
+    }));
+  }
+
+  static async unblockUser(userId: string, adminId: string): Promise<UserAccountView> {
+    const pool = getPool();
+    const [res] = await pool.execute(`UPDATE users SET is_blocked = 0 WHERE id = ? AND is_admin = 0`, [userId]);
+    if ((res as { affectedRows: number }).affectedRows === 0) throw new HttpError(404, 'Usuario no encontrado.');
+    await audit(adminId, 'USER_UNBLOCKED', userId, {});
+    const [rows] = await pool.query<RowDataPacket[]>(
+      `SELECT id, full_name, email, phone, dni, role, is_blocked, kyc_status, rating, pending_debt, created_at FROM users WHERE id = ?`,
+      [userId]
+    );
+    return toUserView(rows[0]);
+  }
+
+  /** Resumen del día para la pestaña "Resumen" (KPIs rápidos al entrar al panel). */
+  static async getDashboardSummary(): Promise<DashboardSummary> {
+    const pool = getPool();
+    const [[ridesRow]] = await pool.query<RowDataPacket[]>(
+      `SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN status = 'COMPLETED' THEN protected_price ELSE 0 END), 0) AS revenue
+       FROM rides WHERE created_at >= CURDATE()`
+    );
+    const [[driversRow]] = await pool.query<RowDataPacket[]>(
+      `SELECT COUNT(*) AS n FROM drivers_online WHERE status != 'OFFLINE' AND last_active > NOW(3) - INTERVAL 10 MINUTE`
+    );
+    const [[pendingDriversRow]] = await pool.query<RowDataPacket[]>(
+      `SELECT COUNT(*) AS n FROM driver_profiles WHERE status IN ('PENDING','UNDER_REVIEW')`
+    );
+    const [[topupsRow]] = await pool.query<RowDataPacket[]>(`SELECT COUNT(*) AS n FROM topup_requests WHERE status = 'PENDING'`);
+    const [[sosRow]] = await pool.query<RowDataPacket[]>(`SELECT COUNT(*) AS n FROM emergency_events WHERE status = 'PENDING'`);
+    const [[cxRow]] = await pool.query<RowDataPacket[]>(`SELECT COUNT(*) AS n FROM cancellation_requests WHERE status = 'PENDING'`);
+    const [[waitRow]] = await pool.query<RowDataPacket[]>(`SELECT COUNT(*) AS n FROM wait_escalations WHERE status = 'PENDING'`);
+    return {
+      ridesToday: Number(ridesRow.n),
+      revenueToday: Number(ridesRow.revenue),
+      activeDrivers: Number(driversRow.n),
+      pendingDriverApprovals: Number(pendingDriversRow.n),
+      pendingTopups: Number(topupsRow.n),
+      openSosEvents: Number(sosRow.n),
+      pendingCancellations: Number(cxRow.n),
+      pendingWaitEscalations: Number(waitRow.n),
+    };
+  }
+
+  /** Historial completo de pedidos: buscar por estado, tipo o texto (ID, nombre, dirección). */
+  static async listRides(opts: { status?: string; search?: string }): Promise<RideListItem[]> {
+    const pool = getPool();
+    const conditions: string[] = [];
+    const params: unknown[] = [];
+    if (opts.status) { conditions.push('status = ?'); params.push(opts.status); }
+    if (opts.search?.trim()) {
+      conditions.push('(id LIKE ? OR passenger_name LIKE ? OR driver_name LIKE ? OR origin_address LIKE ? OR destination_address LIKE ?)');
+      const like = `%${opts.search.trim()}%`;
+      params.push(like, like, like, like, like);
+    }
+    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+    const [rows] = await pool.query<RowDataPacket[]>(
+      `SELECT id, status, order_type, passenger_name, driver_name, protected_price, origin_address, destination_address, created_at
+       FROM rides ${where} ORDER BY created_at DESC LIMIT 100`,
+      params
+    );
+    return rows.map((r) => ({
+      id: String(r.id),
+      status: String(r.status),
+      orderType: r.order_type ?? null,
+      passengerName: r.passenger_name ?? null,
+      driverName: r.driver_name ?? null,
+      protectedPrice: Number(r.protected_price),
+      originAddress: String(r.origin_address),
+      destinationAddress: String(r.destination_address),
+      createdAt: toIso(r.created_at) || '',
+    }));
+  }
+
+  /** Parámetros de negocio (app_settings), editables desde el panel en vez de phpMyAdmin. */
+  static async listSettings(): Promise<AppSettingView[]> {
+    const [rows] = await getPool().query<RowDataPacket[]>(
+      'SELECT setting_key, setting_value, description, updated_at FROM app_settings ORDER BY setting_key ASC'
+    );
+    return rows.map((r) => ({
+      key: String(r.setting_key),
+      value: String(r.setting_value).replace(/^"|"$/g, ''),
+      description: r.description ?? null,
+      updatedAt: toIso(r.updated_at) || '',
+    }));
+  }
+
+  static async updateSetting(key: string, value: string, adminId: string): Promise<AppSettingView> {
+    const cleanKey = key.trim().slice(0, 80);
+    if (!cleanKey) throw new HttpError(400, 'Falta la clave del ajuste.');
+    const pool = getPool();
+    await pool.execute(
+      `INSERT INTO app_settings (setting_key, setting_value, description) VALUES (?, ?, NULL)
+       ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)`,
+      [cleanKey, JSON.stringify(value)]
+    );
+    clearSettingsCache();
+    await audit(adminId, 'SETTING_UPDATED', cleanKey, { value });
+    const [rows] = await pool.query<RowDataPacket[]>(
+      'SELECT setting_key, setting_value, description, updated_at FROM app_settings WHERE setting_key = ?', [cleanKey]
+    );
+    const r = rows[0];
+    return { key: String(r.setting_key), value: String(r.setting_value).replace(/^"|"$/g, ''), description: r.description ?? null, updatedAt: toIso(r.updated_at) || '' };
+  }
+
+  /** Moderación de restaurantes (los dueños crean/editan el suyo; admin solo activa/desactiva en la plataforma). */
+  static async listRestaurants(): Promise<RestaurantAdminView[]> {
+    const [rows] = await getPool().query<RowDataPacket[]>(
+      'SELECT id, name, address, phone, city, is_open, is_active, created_at FROM restaurants ORDER BY created_at DESC LIMIT 200'
+    );
+    return rows.map((r) => ({
+      id: String(r.id), name: String(r.name), address: String(r.address), phone: r.phone ?? null, city: r.city ?? null,
+      isOpen: Boolean(r.is_open), isActive: Boolean(r.is_active), createdAt: toIso(r.created_at) || '',
+    }));
+  }
+
+  static async setRestaurantActive(restaurantId: string, active: boolean, adminId: string): Promise<RestaurantAdminView> {
+    const pool = getPool();
+    const [res] = await pool.execute('UPDATE restaurants SET is_active = ? WHERE id = ?', [active ? 1 : 0, restaurantId]);
+    if ((res as { affectedRows: number }).affectedRows === 0) throw new HttpError(404, 'Restaurante no encontrado.');
+    await audit(adminId, active ? 'RESTAURANT_ACTIVATED' : 'RESTAURANT_DEACTIVATED', restaurantId, {});
+    const [rows] = await pool.query<RowDataPacket[]>(
+      'SELECT id, name, address, phone, city, is_open, is_active, created_at FROM restaurants WHERE id = ?', [restaurantId]
+    );
+    const r = rows[0];
+    return { id: String(r.id), name: String(r.name), address: String(r.address), phone: r.phone ?? null, city: r.city ?? null, isOpen: Boolean(r.is_open), isActive: Boolean(r.is_active), createdAt: toIso(r.created_at) || '' };
+  }
+
+  /** Conductores con deuda de comisión (cash_debt), para la vista de finanzas. */
+  static async listWalletDebts(): Promise<WalletDebtView[]> {
+    const [rows] = await getPool().query<RowDataPacket[]>(
+      `SELECT w.driver_id, w.cash_debt, w.available_balance, w.tip_custody_pending, u.full_name, u.phone
+       FROM wallets w JOIN users u ON u.id = w.driver_id
+       WHERE w.cash_debt > 0 ORDER BY w.cash_debt DESC LIMIT 200`
+    );
+    return rows.map((r) => ({
+      driverId: String(r.driver_id), fullName: String(r.full_name), phone: r.phone ?? null,
+      cashDebt: Number(r.cash_debt), availableBalance: Number(r.available_balance), tipCustodyPending: Number(r.tip_custody_pending ?? 0),
+    }));
+  }
+
+  /** Movimientos bancarios (recargas Yape) recientes, para conciliación. */
+  static async listBankMovements(): Promise<BankMovementView[]> {
+    const [rows] = await getPool().query<RowDataPacket[]>(
+      `SELECT id, source, amount, payer_name, operation_number, status, confirmed_at
+       FROM bank_movements ORDER BY confirmed_at DESC LIMIT 100`
+    );
+    return rows.map((r) => ({
+      id: String(r.id), source: String(r.source), amount: Number(r.amount), payerName: String(r.payer_name),
+      operationNumber: r.operation_number ?? null, status: String(r.status), confirmedAt: toIso(r.confirmed_at) || '',
+    }));
+  }
+
+  /** Conductores con propinas en custodia pendientes de depositar (se liquidan los lunes). */
+  static async listCustodyTips(): Promise<CustodyTipDriverView[]> {
+    const [rows] = await getPool().query<RowDataPacket[]>(
+      `SELECT w.driver_id, w.tip_custody_pending, u.full_name, u.phone
+       FROM wallets w JOIN users u ON u.id = w.driver_id
+       WHERE w.tip_custody_pending > 0 ORDER BY w.tip_custody_pending DESC LIMIT 200`
+    );
+    return rows.map((r) => ({
+      driverId: String(r.driver_id), fullName: String(r.full_name), phone: r.phone ?? null,
+      tipCustodyPending: Number(r.tip_custody_pending),
+    }));
+  }
+
+  /** Bitácora de acciones admin (audit_logs): quién aprobó/bloqueó/rechazó qué y cuándo. */
+  static async listAuditLogs(opts: { actorId?: string; targetType?: string; search?: string }): Promise<AuditLogView[]> {
+    const pool = getPool();
+    const conditions: string[] = [];
+    const params: unknown[] = [];
+    if (opts.actorId) { conditions.push('actor_id = ?'); params.push(opts.actorId); }
+    if (opts.targetType) { conditions.push('target_type = ?'); params.push(opts.targetType); }
+    if (opts.search?.trim()) {
+      conditions.push('(action LIKE ? OR target_id LIKE ?)');
+      const like = `%${opts.search.trim()}%`;
+      params.push(like, like);
+    }
+    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+    const [rows] = await pool.query<RowDataPacket[]>(
+      `SELECT id, actor_id, actor_role, action, target_type, target_id, details, created_at
+       FROM audit_logs ${where} ORDER BY created_at DESC LIMIT 200`,
+      params
+    );
+    return rows.map((r) => ({
+      id: String(r.id), actorId: r.actor_id ?? null, actorRole: r.actor_role ?? null, action: String(r.action),
+      targetType: r.target_type ?? null, targetId: r.target_id ?? null,
+      details: r.details ? (typeof r.details === 'string' ? JSON.parse(r.details) : r.details) : null,
+      createdAt: toIso(r.created_at) || '',
+    }));
   }
 }

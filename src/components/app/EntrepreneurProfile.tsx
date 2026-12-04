@@ -88,7 +88,7 @@ export default function EntrepreneurProfile() {
         <h2 className="text-lg font-bold">Mi QR de cobro</h2>
       </div>
       <p className="text-sm text-on-primary/80">
-        Súbelo una vez. Cuando pidas un Envío Emprendedor, el motorizado se lo mostrará al cliente final para que te pague directo a tu Yape o Plin.
+        Súbelo una vez. Cuando pidas un Envío Emprendedor, el conductor se lo mostrará al cliente final para que te pague directo a tu Yape o Plin.
       </p>
 
       {error && <p className="text-error-container bg-zenith-error/90 rounded-zn-sm px-3 py-2 text-sm">{error}</p>}

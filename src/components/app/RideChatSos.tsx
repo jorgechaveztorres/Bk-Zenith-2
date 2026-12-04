@@ -24,7 +24,7 @@ const SOS_TYPES: { key: EmergencyType; label: string }[] = [
   { key: 'ACOSO', label: 'Acoso' },
   { key: 'AVERIA_VEHICULO', label: 'Avería del vehículo' },
   { key: 'PROBLEMA_CON_CLIENTE', label: 'Problema con el cliente' },
-  { key: 'PROBLEMA_CON_MOTORIZADO', label: 'Problema con el motorizado' },
+  { key: 'PROBLEMA_CON_MOTORIZADO', label: 'Problema con el conductor' },
   { key: 'OTRO', label: 'Otro' },
 ];
 

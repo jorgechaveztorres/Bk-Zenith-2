@@ -14,13 +14,13 @@ interface Props {
 }
 
 const STATUS_LABEL: Record<ApiZenithRouteStatus, string> = {
-  SEARCHING_DRIVER: 'Buscando motorizado',
+  SEARCHING_DRIVER: 'Buscando conductor',
   OFFERED: 'Ofrecida',
-  DRIVER_ASSIGNED: 'Motorizado asignado',
+  DRIVER_ASSIGNED: 'Conductor asignado',
   IN_PROGRESS: 'En curso',
   COMPLETED: 'Completada',
   CANCELLED: 'Cancelada',
-  NO_DRIVER: 'Sin motorizado disponible',
+  NO_DRIVER: 'Sin conductor disponible',
 };
 
 function stopIcon(status: string) {

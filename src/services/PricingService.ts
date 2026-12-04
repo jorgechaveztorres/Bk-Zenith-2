@@ -95,7 +95,7 @@ export class PricingService {
         availableDriversCount: 1,
         status: q.status,
         statusMessage: q.status === 'SIN_OFERTA_DISPONIBLE'
-          ? 'Sin motorizados disponibles en la zona. Tarifa no inflada artificialmente.'
+          ? 'Sin conductores disponibles en la zona. Tarifa no inflada artificialmente.'
           : `Presión de mercado: ${q.pressure.toFixed(2)} (Multiplicador: ×${q.multiplier.toFixed(2)})`,
         pricingVersion: '2.0.0-dpe-mvp',
         distanceSource: 'GOOGLE_ROUTES'

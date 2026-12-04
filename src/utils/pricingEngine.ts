@@ -171,7 +171,7 @@ export function calculateDynamicMultiplier(
       multiplier: 1.00,
       pressure: Infinity,
       status: 'SIN_OFERTA_DISPONIBLE',
-      message: 'Sin motorizados disponibles en la zona. Tarifa no inflada artificialmente.'
+      message: 'Sin conductores disponibles en la zona. Tarifa no inflada artificialmente.'
     };
   }
 

@@ -71,7 +71,7 @@ export default function ZenithMap({ origin, destination, driver, onPick, height 
         )}
         {driver && (
           <CircleMarker center={tuple(driver)} radius={8} pathOptions={{ color: '#fff', weight: 2, fillColor: '#1D5BBF', fillOpacity: 1 }}>
-            <Tooltip direction="top" offset={[0, -8]}>Motorizado</Tooltip>
+            <Tooltip direction="top" offset={[0, -8]}>Conductor</Tooltip>
           </CircleMarker>
         )}
       </MapContainer>

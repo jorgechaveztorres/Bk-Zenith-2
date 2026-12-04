@@ -148,6 +148,36 @@ export class ChatService {
     return view;
   }
 
+  /** Lista de pedidos con chat activo (o recién cerrado, dentro de la gracia) para que soporte entre sin saber el ID. */
+  static async listActiveThreads(): Promise<{
+    rideId: string; status: string; passengerName: string | null; driverName: string | null;
+    messageCount: number; lastMessage: string | null; lastMessageAt: string | null;
+  }[]> {
+    const pool = getPool();
+    const [rows] = await pool.query<RowDataPacket[]>(
+      `SELECT r.id, r.status, r.passenger_name, r.driver_name,
+              (SELECT COUNT(*) FROM chat_messages c WHERE c.ride_id = r.id) AS msg_count,
+              (SELECT message FROM chat_messages c WHERE c.ride_id = r.id ORDER BY c.created_at DESC LIMIT 1) AS last_message,
+              (SELECT created_at FROM chat_messages c WHERE c.ride_id = r.id ORDER BY c.created_at DESC LIMIT 1) AS last_message_at
+       FROM rides r
+       WHERE r.status IN (${ACTIVE_CHAT_STATUSES.map(() => '?').join(',')})
+          OR (r.status IN ('COMPLETED','CANCELLED') AND r.updated_at > NOW(3) - INTERVAL ${POST_CLOSE_GRACE_MINUTES} MINUTE)
+       HAVING msg_count > 0
+       ORDER BY last_message_at DESC
+       LIMIT 100`,
+      ACTIVE_CHAT_STATUSES
+    );
+    return rows.map((r) => ({
+      rideId: String(r.id),
+      status: String(r.status),
+      passengerName: r.passenger_name ?? null,
+      driverName: r.driver_name ?? null,
+      messageCount: Number(r.msg_count ?? 0),
+      lastMessage: r.last_message ?? null,
+      lastMessageAt: r.last_message_at ? toIso(r.last_message_at) : null,
+    }));
+  }
+
   /** `isAdmin=true` (soporte, vía panel admin) puede leer el historial sin ser parte del pedido. */
   static async list(rideId: string, userId: string, isAdmin: boolean): Promise<{ messages: ChatMessageView[]; canSend: boolean; closesAt: string | null }> {
     const ride = await loadRideParties(rideId);

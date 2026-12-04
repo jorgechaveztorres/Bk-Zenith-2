@@ -62,7 +62,7 @@ export default function BuildRoute({ onRequested }: Props) {
         <span className="material-symbols-outlined text-primary" aria-hidden="true">route</span>
         <h2 className="text-lg font-bold">Ruta ZÉNITH</h2>
       </div>
-      <p className="text-sm text-on-primary/80">Arma una ruta con un recojo y varias entregas, cotiza y pide tu motorizado.</p>
+      <p className="text-sm text-on-primary/80">Arma una ruta con un recojo y varias entregas, cotiza y pide tu conductor.</p>
 
       {error && <p className="text-error-container bg-zenith-error/90 rounded-zn-sm px-3 py-2 text-sm">{error}</p>}
 

@@ -3,7 +3,7 @@
  * Reemplaza el UPDATE a mano por phpMyAdmin. Solo lo ve users.is_admin = 1.
  */
 import React, { useCallback, useEffect, useState } from 'react';
-import { ShieldCheck, Check, X, Phone, Wallet, ImageOff, Star, ShieldAlert, Siren, Clock, ListChecks } from 'lucide-react';
+import { ShieldCheck, Check, X, Phone, Wallet, ImageOff, Star, ShieldAlert, Siren, Clock, ListChecks, Users, MessageSquare, Navigation, LayoutDashboard, History, Settings as SettingsIcon, Store, DollarSign, ScrollText } from 'lucide-react';
 import { AdminApi, DriverDocumentsApi } from '../../api/endpoints';
 import { errorMessage, fetchProtectedImageUrl } from '../../api/http';
 import type { ApiDriverApplication, DriverReviewStatus } from '../../api/types';
@@ -14,6 +14,15 @@ import AdminSos from './AdminSos';
 import AdminWaitEscalations from './AdminWaitEscalations';
 import AdminAudit from './AdminAudit';
 import AdminRewardRedemptions from './AdminRewardRedemptions';
+import AdminUsers from './AdminUsers';
+import AdminChats from './AdminChats';
+import AdminTracking from './AdminTracking';
+import AdminDashboard from './AdminDashboard';
+import AdminRides from './AdminRides';
+import AdminSettings from './AdminSettings';
+import AdminRestaurants from './AdminRestaurants';
+import AdminFinance from './AdminFinance';
+import AdminAuditLog from './AdminAuditLog';
 
 /** Miniaturas de licencia/vehículo: solo pide las fotos si realmente existen. */
 function DriverPhotoThumbs({ driverId, hasLicense, hasVehicle }: { driverId: string; hasLicense: boolean; hasVehicle: boolean }) {
@@ -63,7 +72,10 @@ const TABS: { key: DriverReviewStatus; label: string }[] = [
 ];
 
 export default function AdminHome() {
-  const [section, setSection] = useState<'drivers' | 'topups' | 'cancellations' | 'sos' | 'wait' | 'audit' | 'rewards'>('drivers');
+  const [section, setSection] = useState<
+    'dashboard' | 'drivers' | 'users' | 'chats' | 'tracking' | 'rides' | 'settings' | 'restaurants' | 'finance' | 'auditlog'
+    | 'topups' | 'cancellations' | 'sos' | 'wait' | 'audit' | 'rewards'
+  >('dashboard');
   const [tab, setTab] = useState<DriverReviewStatus>('PENDING');
   const [drivers, setDrivers] = useState<ApiDriverApplication[]>([]);
   const [loading, setLoading] = useState(true);
@@ -122,10 +134,73 @@ export default function AdminHome() {
       <div className="grid grid-cols-3 gap-1 text-[9px] uppercase font-bold">
         <button
           type="button"
+          onClick={() => setSection('dashboard')}
+          className={`py-2 rounded-zn-sm border flex items-center justify-center gap-1.5 ${section === 'dashboard' ? 'border-primary text-primary bg-surface' : 'border-outline text-on-primary/70'}`}
+        >
+          <LayoutDashboard size={12} />Resumen
+        </button>
+        <button
+          type="button"
           onClick={() => setSection('drivers')}
           className={`py-2 rounded-zn-sm border ${section === 'drivers' ? 'border-primary text-primary bg-surface' : 'border-outline text-on-primary/70'}`}
         >
           Motorizados
+        </button>
+        <button
+          type="button"
+          onClick={() => setSection('users')}
+          className={`py-2 rounded-zn-sm border flex items-center justify-center gap-1.5 ${section === 'users' ? 'border-primary text-primary bg-surface' : 'border-outline text-on-primary/70'}`}
+        >
+          <Users size={12} />Usuarios
+        </button>
+        <button
+          type="button"
+          onClick={() => setSection('chats')}
+          className={`py-2 rounded-zn-sm border flex items-center justify-center gap-1.5 ${section === 'chats' ? 'border-primary text-primary bg-surface' : 'border-outline text-on-primary/70'}`}
+        >
+          <MessageSquare size={12} />Chats
+        </button>
+        <button
+          type="button"
+          onClick={() => setSection('tracking')}
+          className={`py-2 rounded-zn-sm border flex items-center justify-center gap-1.5 ${section === 'tracking' ? 'border-primary text-primary bg-surface' : 'border-outline text-on-primary/70'}`}
+        >
+          <Navigation size={12} />GPS
+        </button>
+        <button
+          type="button"
+          onClick={() => setSection('rides')}
+          className={`py-2 rounded-zn-sm border flex items-center justify-center gap-1.5 ${section === 'rides' ? 'border-primary text-primary bg-surface' : 'border-outline text-on-primary/70'}`}
+        >
+          <History size={12} />Pedidos
+        </button>
+        <button
+          type="button"
+          onClick={() => setSection('finance')}
+          className={`py-2 rounded-zn-sm border flex items-center justify-center gap-1.5 ${section === 'finance' ? 'border-primary text-primary bg-surface' : 'border-outline text-on-primary/70'}`}
+        >
+          <DollarSign size={12} />Finanzas
+        </button>
+        <button
+          type="button"
+          onClick={() => setSection('restaurants')}
+          className={`py-2 rounded-zn-sm border flex items-center justify-center gap-1.5 ${section === 'restaurants' ? 'border-primary text-primary bg-surface' : 'border-outline text-on-primary/70'}`}
+        >
+          <Store size={12} />Restaurantes
+        </button>
+        <button
+          type="button"
+          onClick={() => setSection('auditlog')}
+          className={`py-2 rounded-zn-sm border flex items-center justify-center gap-1.5 ${section === 'auditlog' ? 'border-primary text-primary bg-surface' : 'border-outline text-on-primary/70'}`}
+        >
+          <ScrollText size={12} />Bitácora
+        </button>
+        <button
+          type="button"
+          onClick={() => setSection('settings')}
+          className={`py-2 rounded-zn-sm border flex items-center justify-center gap-1.5 ${section === 'settings' ? 'border-primary text-primary bg-surface' : 'border-outline text-on-primary/70'}`}
+        >
+          <SettingsIcon size={12} />Ajustes
         </button>
         <button
           type="button"
@@ -171,7 +246,8 @@ export default function AdminHome() {
         </button>
       </div>
 
-      {section === 'topups' ? <AdminTopups /> : section === 'cancellations' ? <AdminCancellations />
+      {section === 'dashboard' ? <AdminDashboard /> : section === 'rides' ? <AdminRides /> : section === 'settings' ? <AdminSettings /> : section === 'restaurants' ? <AdminRestaurants /> : section === 'finance' ? <AdminFinance /> : section === 'auditlog' ? <AdminAuditLog />
+        : section === 'users' ? <AdminUsers /> : section === 'chats' ? <AdminChats /> : section === 'tracking' ? <AdminTracking /> : section === 'topups' ? <AdminTopups /> : section === 'cancellations' ? <AdminCancellations />
         : section === 'sos' ? <AdminSos /> : section === 'wait' ? <AdminWaitEscalations />
         : section === 'audit' ? <AdminAudit /> : section === 'rewards' ? <AdminRewardRedemptions /> : (
       <>

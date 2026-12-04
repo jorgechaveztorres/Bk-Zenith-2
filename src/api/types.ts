@@ -111,6 +111,108 @@ export interface ApiChatMessage {
   createdAt: string;
 }
 
+export interface ApiDashboardSummary {
+  ridesToday: number;
+  revenueToday: number;
+  activeDrivers: number;
+  pendingDriverApprovals: number;
+  pendingTopups: number;
+  openSosEvents: number;
+  pendingCancellations: number;
+  pendingWaitEscalations: number;
+}
+
+export interface ApiRideListItem {
+  id: string;
+  status: string;
+  orderType: string | null;
+  passengerName: string | null;
+  driverName: string | null;
+  protectedPrice: number;
+  originAddress: string;
+  destinationAddress: string;
+  createdAt: string;
+}
+
+export interface ApiAppSetting {
+  key: string;
+  value: string;
+  description: string | null;
+  updatedAt: string;
+}
+
+export interface ApiRestaurantAdmin {
+  id: string;
+  name: string;
+  address: string;
+  phone: string | null;
+  city: string | null;
+  isOpen: boolean;
+  isActive: boolean;
+  createdAt: string;
+}
+
+export interface ApiWalletDebt {
+  driverId: string;
+  fullName: string;
+  phone: string | null;
+  cashDebt: number;
+  availableBalance: number;
+  tipCustodyPending: number;
+}
+
+export interface ApiBankMovement {
+  id: string;
+  source: string;
+  amount: number;
+  payerName: string;
+  operationNumber: string | null;
+  status: string;
+  confirmedAt: string;
+}
+
+export interface ApiCustodyTipDriver {
+  driverId: string;
+  fullName: string;
+  phone: string | null;
+  tipCustodyPending: number;
+}
+
+export interface ApiAuditLog {
+  id: string;
+  actorId: string | null;
+  actorRole: string | null;
+  action: string;
+  targetType: string | null;
+  targetId: string | null;
+  details: Record<string, unknown> | null;
+  createdAt: string;
+}
+
+export interface ApiLiveDriver {
+  driverId: string;
+  fullName: string;
+  phone: string | null;
+  status: 'AVAILABLE' | 'BUSY';
+  currentRideId: string | null;
+  lat: number;
+  lng: number;
+  heading: number | null;
+  speedKmh: number | null;
+  city: string | null;
+  lastActive: string;
+}
+
+export interface ApiChatThread {
+  rideId: string;
+  status: string;
+  passengerName: string | null;
+  driverName: string | null;
+  messageCount: number;
+  lastMessage: string | null;
+  lastMessageAt: string | null;
+}
+
 export type EmergencyType =
   | 'ACCIDENTE' | 'ROBO_ASALTO' | 'ACOSO' | 'AVERIA_VEHICULO'
   | 'PROBLEMA_CON_CLIENTE' | 'PROBLEMA_CON_MOTORIZADO' | 'OTRO';
@@ -176,6 +278,20 @@ export interface ApiDriverApplication {
   hasVehiclePhoto: boolean;
   documentsSubmittedAt: string | null;
   rating: number;
+}
+
+export interface ApiUserAccount {
+  id: string;
+  fullName: string;
+  email: string | null;
+  phone: string | null;
+  dni: string | null;
+  role: 'passenger' | 'driver';
+  isBlocked: boolean;
+  kycStatus: string;
+  rating: number;
+  pendingDebt: number;
+  createdAt: string;
 }
 
 export interface ApiDriverProfile {

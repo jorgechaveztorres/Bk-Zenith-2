@@ -202,11 +202,11 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
         <ZenithMap origin={ride.origin} destination={ride.destination} driver={ride.driverLocation} />
         <Card>
           <p className="text-xs uppercase font-semibold text-primary tracking-wide">{STATUS_LABEL[ride.status]}</p>
-          {ride.status === 'SEARCHING_DRIVER' && <p className="text-xs text-muted-light">Estamos avisando al motorizado más cercano…</p>}
+          {ride.status === 'SEARCHING_DRIVER' && <p className="text-xs text-muted-light">Estamos avisando al conductor más cercano…</p>}
           <WaitTimer rideId={ride.id} active={ride.status === 'WAITING_FOR_OTP'} />
           {showOtp && (
             <div className="text-center bg-surface-warm border border-outline-warm rounded-zn-md py-3">
-              <p className="text-[10px] uppercase text-muted-light">Código de recojo (dáselo al motorizado)</p>
+              <p className="text-[10px] uppercase text-muted-light">Código de recojo (dáselo al conductor)</p>
               <p className="text-4xl font-black tracking-[0.4em] text-primary">{ride.otpCode}</p>
             </div>
           )}
@@ -218,7 +218,7 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
           )}
           {ride.driverName && (
             <Row
-              label="Motorizado"
+              label="Conductor"
               value={ride.driverPhone
                 ? <a href={`tel:${ride.driverPhone}`} className="inline-flex items-center gap-1 text-primary underline"><Phone size={12} />{ride.driverName}</a>
                 : ride.driverName}
@@ -313,7 +313,7 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
             <input className={smallInput} placeholder="Quién recibe" value={receptorName} onChange={(e) => setReceptorName(e.target.value)} maxLength={100} />
             <input className={smallInput} placeholder="Su celular" inputMode="numeric" value={receptorPhone} onChange={(e) => setReceptorPhone(e.target.value.replace(/\D/g, '').slice(0, 9))} />
           </div>
-          <input className={smallInput} placeholder="Nota para el motorizado" value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={200} />
+          <input className={smallInput} placeholder="Nota para el conductor" value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={200} />
         </div>
 
         <div className="grid grid-cols-3 gap-2">
@@ -338,7 +338,7 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
               </div>
               <p className="text-xs text-muted-light text-right">{quote.distance.toFixed(1)} km · ~{Math.round(quote.duration)} min</p>
             </div>
-            <PrimaryButton busy={busy} onClick={order}>Pedir motorizado</PrimaryButton>
+            <PrimaryButton busy={busy} onClick={order}>Pedir conductor</PrimaryButton>
           </div>
         ) : (
           <PrimaryButton busy={busy} disabled={!origin || !destination} onClick={getQuote}>Ver precio</PrimaryButton>

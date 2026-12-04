@@ -5,7 +5,8 @@
 import { api, apiUpload, saveSession, clearSession, getRefreshToken, updateSessionUser } from './http';
 import type {
   ApiSession, ApiUser, AppRole, ApiRide, ApiQuote, ApiOffer, DeliveryDetails, Place,
-  ApiRestaurant, ApiMenuItem, ApiDriverApplication, DriverReviewStatus,
+  ApiRestaurant, ApiMenuItem, ApiDriverApplication, ApiUserAccount, ApiChatThread, ApiLiveDriver, DriverReviewStatus,
+  ApiDashboardSummary, ApiRideListItem, ApiAppSetting, ApiRestaurantAdmin, ApiWalletDebt, ApiBankMovement, ApiCustodyTipDriver, ApiAuditLog,
   ApiWallet, ApiWalletMovement, ApiTopup, TopupStatus, ApiDriverProfile, ApiRideHistoryPage,
   ApiCancellationRequest, CancellationRequestStatus,
   ApiChatMessage, ApiSosEvent, EmergencyType,
@@ -266,6 +267,71 @@ export const AdminApi = {
   rejectDriver: async (driverId: string, reason: string) =>
     (await api<{ driver: ApiDriverApplication }>('POST', `/admin/drivers/${encodeURIComponent(driverId)}/reject`, { reason })).driver,
 
+  /** Usuarios (clientes y motorizados) para bloquear/desbloquear cuentas. */
+  users: async (opts?: { role?: 'passenger' | 'driver'; search?: string; blockedOnly?: boolean }) => {
+    const params = new URLSearchParams();
+    if (opts?.role) params.set('role', opts.role);
+    if (opts?.search) params.set('search', opts.search);
+    if (opts?.blockedOnly) params.set('blockedOnly', '1');
+    const qs = params.toString();
+    return (await api<{ users: ApiUserAccount[] }>('GET', `/admin/users${qs ? `?${qs}` : ''}`)).users;
+  },
+
+  blockUser: async (userId: string, reason?: string) =>
+    (await api<{ user: ApiUserAccount }>('POST', `/admin/users/${encodeURIComponent(userId)}/block`, { reason })).user,
+
+  unblockUser: async (userId: string) =>
+    (await api<{ user: ApiUserAccount }>('POST', `/admin/users/${encodeURIComponent(userId)}/unblock`)).user,
+
+  /** Posiciones en vivo de conductores conectados (mapa de seguimiento). */
+  liveDrivers: async () =>
+    (await api<{ drivers: ApiLiveDriver[] }>('GET', '/admin/drivers/live')).drivers,
+
+  /** Resumen del día (dashboard). */
+  dashboardSummary: async () =>
+    (await api<{ summary: ApiDashboardSummary }>('GET', '/admin/dashboard')).summary,
+
+  /** Historial completo de pedidos. */
+  rides: async (opts?: { status?: string; search?: string }) => {
+    const params = new URLSearchParams();
+    if (opts?.status) params.set('status', opts.status);
+    if (opts?.search) params.set('search', opts.search);
+    const qs = params.toString();
+    return (await api<{ rides: ApiRideListItem[] }>('GET', `/admin/rides${qs ? `?${qs}` : ''}`)).rides;
+  },
+
+  /** Ajustes de la app (app_settings). */
+  settings: async () =>
+    (await api<{ settings: ApiAppSetting[] }>('GET', '/admin/settings')).settings,
+  updateSetting: async (key: string, value: string) =>
+    (await api<{ setting: ApiAppSetting }>('POST', `/admin/settings/${encodeURIComponent(key)}`, { value })).setting,
+
+  /** Moderación de restaurantes. */
+  restaurants: async () =>
+    (await api<{ restaurants: ApiRestaurantAdmin[] }>('GET', '/admin/restaurants')).restaurants,
+  activateRestaurant: async (id: string) =>
+    (await api<{ restaurant: ApiRestaurantAdmin }>('POST', `/admin/restaurants/${encodeURIComponent(id)}/activate`)).restaurant,
+  deactivateRestaurant: async (id: string) =>
+    (await api<{ restaurant: ApiRestaurantAdmin }>('POST', `/admin/restaurants/${encodeURIComponent(id)}/deactivate`)).restaurant,
+
+  /** Finanzas: deudas de billetera, movimientos bancarios y propinas en custodia. */
+  walletDebts: async () =>
+    (await api<{ debts: ApiWalletDebt[] }>('GET', '/admin/wallets/debts')).debts,
+  bankMovements: async () =>
+    (await api<{ movements: ApiBankMovement[] }>('GET', '/admin/bank-movements')).movements,
+  custodyTips: async () =>
+    (await api<{ drivers: ApiCustodyTipDriver[] }>('GET', '/admin/tips/custody')).drivers,
+  settleCustodyTips: async (driverId: string) =>
+    (await api<{ amount: number }>('POST', `/admin/tips/${encodeURIComponent(driverId)}/settle-custody`)).amount,
+
+  /** Bitácora de auditoría. */
+  auditLogs: async (opts?: { search?: string }) => {
+    const params = new URLSearchParams();
+    if (opts?.search) params.set('search', opts.search);
+    const qs = params.toString();
+    return (await api<{ logs: ApiAuditLog[] }>('GET', `/admin/audit-logs${qs ? `?${qs}` : ''}`)).logs;
+  },
+
   topups: async (status?: TopupStatus) =>
     (await api<{ topups: ApiTopup[] }>('GET', `/topups${status ? `?status=${status}` : ''}`)).topups,
 
@@ -280,6 +346,10 @@ export const AdminApi = {
     (await api<{ requests: ApiCancellationRequest[] }>('GET', `/admin/cancellation-requests${status ? `?status=${status}` : ''}`)).requests,
   resolveCancellationRequest: async (requestId: string, resolution: 'CONTINUE' | 'CANCEL' | 'OTHER', note?: string) =>
     (await api<{ request: ApiCancellationRequest }>('POST', `/admin/cancellation-requests/${encodeURIComponent(requestId)}/resolve`, { resolution, note })).request,
+
+  /** Pedidos con chat activo (o recién cerrado), para entrar a leer sin saber el ID. */
+  activeChatThreads: async () =>
+    (await api<{ threads: ApiChatThread[] }>('GET', '/admin/chats/active')).threads,
 
   /** Soporte lee el chat de un pedido (sin ser parte de él). */
   rideChatMessages: async (rideId: string) =>

@@ -84,7 +84,7 @@ export default function App() {
 
   const handleSwitchRole = async () => {
     if (!user || switchingRole) return;
-    const target = isDriver ? 'Cliente' : 'Motorizado';
+    const target = isDriver ? 'Cliente' : 'Conductor';
     if (!window.confirm(`¿Cambiar a modo ${target}?`)) return;
     setSwitchingRole(true);
     try {
@@ -138,7 +138,7 @@ export default function App() {
                 disabled={switchingRole}
                 className="zn-btn-icon disabled:opacity-50"
                 aria-label="Cambiar de rol"
-                title={isDriver ? 'Cambiar a modo Cliente' : 'Cambiar a modo Motorizado'}
+                title={isDriver ? 'Cambiar a modo Cliente' : 'Cambiar a modo Conductor'}
               >
                 <span className="material-symbols-outlined text-[20px]" aria-hidden="true">swap_horiz</span>
               </button>

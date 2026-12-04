@@ -4,14 +4,14 @@ import type { ApiRideStatus } from '../../api/types';
 export const soles = (n: number) => `S/ ${n.toFixed(2)}`;
 
 export const STATUS_LABEL: Record<ApiRideStatus, string> = {
-  SEARCHING_DRIVER: 'Buscando motorizado',
-  DRIVER_ASSIGNED: 'Motorizado asignado',
-  DRIVER_ARRIVING: 'Motorizado en camino al recojo',
-  WAITING_FOR_OTP: 'Motorizado en el punto de recojo',
+  SEARCHING_DRIVER: 'Buscando conductor',
+  DRIVER_ASSIGNED: 'Conductor asignado',
+  DRIVER_ARRIVING: 'Conductor en camino al recojo',
+  WAITING_FOR_OTP: 'Conductor en el punto de recojo',
   IN_PROGRESS: 'Pedido en camino',
   COMPLETED: 'Entregado',
   CANCELLED: 'Cancelado',
-  EXPIRED: 'Sin motorizado disponible',
+  EXPIRED: 'Sin conductor disponible',
 };
 
 export const PAYMENT_LABEL: Record<string, string> = {

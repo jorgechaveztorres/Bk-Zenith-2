@@ -185,7 +185,7 @@ export default function FoodOrder({ onOrdered }: { onOrdered: (ride: ApiRide) =>
           <AddressPicker label="¿A dónde lo llevamos?" value={destination} onChange={setDestination} allowGps />
           <input
             className="w-full bg-surface-warm border border-outline-warm focus:border-primary rounded-zn-md px-3 py-2.5 text-sm outline-none text-on-surface-warm placeholder:text-muted-light"
-            placeholder="Nota para el restaurante o el motorizado (opcional)"
+            placeholder="Nota para el restaurante o el conductor (opcional)"
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
             maxLength={200}
