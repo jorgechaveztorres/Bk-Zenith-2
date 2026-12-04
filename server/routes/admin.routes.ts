@@ -8,6 +8,8 @@ import { WaitEscalationService } from '../services/wait-escalation.service';
 import { DestinationChangeService } from '../services/destination-change.service';
 import { DisputeService } from '../services/dispute.service';
 import { TrackingService } from '../services/tracking.service';
+import { TipService } from '../services/tip.service';
+import { DriverRewardsService } from '../services/driver-rewards.service';
 import { HttpError } from '../services/http-error';
 
 const router = Router();
@@ -45,6 +47,21 @@ router.post('/drivers/:id/approve', handle(async (req) => ({
 
 router.post('/drivers/:id/reject', handle(async (req) => ({
   driver: await AdminService.reject(req.params.id, uid(req), String(req.body?.reason || '')),
+})));
+
+/** Depósito del lunes: liquida las propinas en custodia acumuladas del motorizado. */
+router.post('/tips/:driverId/settle-custody', handle(async (req) => ({
+  amount: await TipService.settleCustodyTips(req.params.driverId, uid(req)),
+})));
+
+/** Canjes de la escalera de recompensas pendientes de entregar. */
+router.get('/driver-rewards/pending', handle(async () => ({
+  redemptions: await DriverRewardsService.listPendingRedemptions(),
+})));
+
+/** Marca un canje como entregado (bandana, guantes, gorra, aceite, mantenimiento, kit). */
+router.post('/driver-rewards/:redemptionId/deliver', handle(async (req) => ({
+  redemption: await DriverRewardsService.markDelivered(req.params.redemptionId, uid(req)),
 })));
 
 const VALID_CX_STATUS: CancellationRequestStatus[] = ['PENDING', 'RESOLVED_CONTINUE', 'RESOLVED_CANCELLED', 'RESOLVED_OTHER'];

@@ -28,7 +28,11 @@
     "test:order-history": "tsx scripts/test-order-history-mysql.ts",
     "test:rating": "tsx scripts/test-rating-mysql.ts",
     "test:push": "tsx scripts/test-push-mysql.ts",
-    "test:culqi-topup": "tsx scripts/test-culqi-topup-mysql.ts"
+    "test:culqi-topup": "tsx scripts/test-culqi-topup-mysql.ts",
+    "test:entrepreneur": "tsx scripts/test-entrepreneur-mysql.ts",
+    "test:zenith-route": "tsx scripts/test-zenith-route-mysql.ts",
+    "test:tips": "tsx scripts/test-tips-mysql.ts",
+    "test:driver-rewards": "tsx scripts/test-driver-rewards-mysql.ts"
   },
   "dependencies": {
     "@capacitor/android": "^8.5.2",

@@ -14,6 +14,7 @@ import { resolveCityFromCoordinates } from './geo.service';
 import { DispatchService } from './dispatch.service';
 import { getNumberSetting } from './settings.service';
 import { WalletService } from './wallet.service';
+import { DriverRewardsService } from './driver-rewards.service';
 import { HttpError } from './http-error';
 import { notify, PendingNotice } from '../realtime/bus';
 
@@ -89,6 +90,7 @@ export interface RequestRideInput {
   orderType?: OrderType;
   restaurantId?: string;
   food?: FoodOrderDetails;
+  isEntrepreneurDelivery?: boolean;
 }
 
 export interface RideView {
@@ -117,6 +119,10 @@ export interface RideView {
   feedback: string | null;
   cancelledBy: string | null;
   cancelReason: string | null;
+  isEntrepreneurDelivery: boolean;
+  entrepreneurQrPath: string | null;
+  entrepreneurQrProvider: string | null;
+  entrepreneurPaymentStatus: 'pending' | 'announced' | 'confirmed' | null;
 }
 
 /** Estados finales: ya no cambian, son los que se listan en el historial. */
@@ -162,6 +168,10 @@ export const toRideView = (r: RowDataPacket): RideView => {
     feedback: r.feedback ?? null,
     cancelledBy: r.cancelled_by ?? null,
     cancelReason: r.cancel_reason ?? null,
+    isEntrepreneurDelivery: r.is_entrepreneur_delivery === 1 || r.is_entrepreneur_delivery === true,
+    entrepreneurQrPath: r.entrepreneur_qr_path ?? null,
+    entrepreneurQrProvider: r.entrepreneur_qr_provider ?? null,
+    entrepreneurPaymentStatus: (r.entrepreneur_payment_status as RideView['entrepreneurPaymentStatus']) ?? null,
   };
 };
 
@@ -223,6 +233,8 @@ export class RideService {
     const food: FoodOrderDetails | null = orderType === 'FOOD' && input.food ? input.food : null;
     const packageInfo = orderType === 'FOOD' ? food : delivery;
 
+    const wantsEntrepreneur = orderType === 'DELIVERY' && !!input.isEntrepreneurDelivery;
+
     const searchSeconds = await getNumberSetting('search_timeout_seconds', 300);
     const otpMinutes = await getNumberSetting('pickup_otp_minutes', 60);
 
@@ -249,6 +261,17 @@ export class RideService {
       const user = users[0];
       if (!user || user.is_blocked) throw new HttpError(403, 'Cuenta no disponible.');
 
+      let entrepreneurQrPath: string | null = null;
+      let entrepreneurQrProvider: string | null = null;
+      if (wantsEntrepreneur) {
+        const [qrRows] = await conn.query<RowDataPacket[]>(
+          'SELECT provider, qr_path FROM entrepreneur_qr WHERE user_id = ?', [input.passengerId]
+        );
+        if (!qrRows[0]) throw new HttpError(400, 'Debes subir tu QR de cobro antes de pedir un Envío Emprendedor.');
+        entrepreneurQrPath = String(qrRows[0].qr_path);
+        entrepreneurQrProvider = String(qrRows[0].provider);
+      }
+
       const rideId = crypto.randomUUID();
       const otpCode = crypto.randomInt(1000, 10000).toString();
       // PIN de entrega: independiente del de recojo (requisito: deben ser diferentes).
@@ -262,9 +285,11 @@ export class RideService {
            origin_address, origin_lat, origin_lng, destination_address, destination_lat, destination_lng,
            distance_km, duration_min, protected_price, normal_fare, multiplier, payment_method,
            pricing_seal, pricing_version, quote_id, solicitude_status, package_info,
-           otp_code, otp_hash, otp_expires_at, search_expires_at, delivery_otp_code, delivery_otp_hash)
+           otp_code, otp_hash, otp_expires_at, search_expires_at, delivery_otp_code, delivery_otp_hash,
+           is_entrepreneur_delivery, entrepreneur_qr_path, entrepreneur_qr_provider, entrepreneur_payment_status)
          VALUES (?, ?, ?, ?, 'SEARCHING_DRIVER', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'REQUESTED', ?,
-                 ?, ?, NOW(3) + INTERVAL ? MINUTE, NOW(3) + INTERVAL ? SECOND, ?, ?)`,
+                 ?, ?, NOW(3) + INTERVAL ? MINUTE, NOW(3) + INTERVAL ? SECOND, ?, ?,
+                 ?, ?, ?, ?)`,
         [
           rideId, input.passengerId, user.full_name, user.phone, orderType, input.restaurantId ?? null, city,
           quote.origin.address.slice(0, 255), quote.origin.lat, quote.origin.lng,
@@ -273,6 +298,7 @@ export class RideService {
           quote.pricingSeal, quote.pricingVersion, quote.quoteId, packageInfo ? JSON.stringify(packageInfo) : null,
           otpCode, hashOtp(rideId, otpCode), otpMinutes, searchSeconds,
           deliveryOtpCode, hashDeliveryOtp(rideId, deliveryOtpCode),
+          wantsEntrepreneur ? 1 : 0, entrepreneurQrPath, entrepreneurQrProvider, wantsEntrepreneur ? 'pending' : null,
         ]
       );
       await conn.execute(
@@ -483,6 +509,9 @@ export class RideService {
       if (ride.driver_id !== driverId) throw new HttpError(403, 'Este pedido no es tuyo.');
       if (ride.status === 'COMPLETED') throw new HttpError(400, 'Este pedido ya fue entregado.');
       if (ride.status !== 'IN_PROGRESS') throw new HttpError(400, 'Primero debes iniciar el viaje con el código de recojo.');
+      if (ride.is_entrepreneur_delivery === 1 && ride.entrepreneur_payment_status !== 'confirmed') {
+        throw new HttpError(400, 'Falta la confirmación de pago del emprendedor antes de entregar.');
+      }
       if (Number(ride.delivery_otp_attempts) >= OTP_MAX_ATTEMPTS) {
         throw new HttpError(429, 'Código de entrega bloqueado por intentos. Contacta a soporte.');
       }
@@ -502,6 +531,7 @@ export class RideService {
       );
       await conn.execute(`UPDATE drivers_online SET status = 'AVAILABLE', current_ride_id = NULL WHERE driver_id = ?`, [driverId]);
       await WalletService.chargeRideCommission(conn, rideId, driverId, Number(ride.protected_price), String(ride.order_type));
+      await DriverRewardsService.recordRideCompleted(conn, driverId, rideId);
       await event(conn, rideId, 'MOTORIZADO', driverId, 'DELIVERY_OTP_CHECK', 'OK');
       const [rows] = await conn.query<RowDataPacket[]>('SELECT * FROM rides WHERE id = ?', [rideId]);
       return { ok: true as const, ride: toRideView(rows[0]) };
@@ -535,6 +565,7 @@ export class RideService {
       const newAverage = Number(avg[0]?.avg_rating ?? stars);
       await conn.execute('UPDATE driver_profiles SET rating = ? WHERE user_id = ?', [newAverage, ride.driver_id]);
       await conn.execute('UPDATE users SET rating = ? WHERE id = ?', [newAverage, ride.driver_id]);
+      if (stars === 5) await DriverRewardsService.recordFiveStarRating(conn, String(ride.driver_id), rideId);
 
       await event(conn, rideId, 'SOLICITANTE', passengerId, 'RIDE_RATED');
       const [rows] = await conn.query<RowDataPacket[]>('SELECT * FROM rides WHERE id = ?', [rideId]);
@@ -568,6 +599,7 @@ export class RideService {
       if (ride.driver_id) {
         await conn.execute(`UPDATE drivers_online SET status = 'AVAILABLE', current_ride_id = NULL WHERE driver_id = ?`, [ride.driver_id]);
       }
+      if (isDriver) await DriverRewardsService.recordDriverCancellation(conn, userId, rideId);
       await event(conn, rideId, isPassenger ? 'SOLICITANTE' : 'MOTORIZADO', userId, 'RIDE_CANCELLED');
       const [rows] = await conn.query<RowDataPacket[]>('SELECT * FROM rides WHERE id = ?', [rideId]);
       return toRideView(rows[0]);

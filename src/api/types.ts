@@ -237,6 +237,135 @@ export interface ApiRide {
   /** Solo para el cliente, mientras el código de recojo sirve. */
   otpCode?: string;
   deliveryOtpCode?: string;
+  isEntrepreneurDelivery: boolean;
+  entrepreneurQrPath: string | null;
+  entrepreneurQrProvider: string | null;
+  entrepreneurPaymentStatus: 'pending' | 'announced' | 'confirmed' | null;
+}
+
+export type QrProvider = 'YAPE' | 'PLIN';
+
+export interface ApiEntrepreneurQr {
+  provider: QrProvider;
+  updatedAt: string;
+}
+
+export interface ApiZenithRouteStopInput {
+  address: string;
+  lat: number;
+  lng: number;
+}
+
+export interface ApiZenithRouteQuote {
+  totalKm: number;
+  stopsCount: number;
+  basePrice: number;
+  extraKmPrice: number;
+  extraStopsPrice: number;
+  quotedPrice: number;
+  commissionRate: number;
+  driverNetEstimate: number;
+}
+
+export type ApiZenithRouteStatus =
+  | 'SEARCHING_DRIVER' | 'OFFERED' | 'DRIVER_ASSIGNED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED' | 'NO_DRIVER';
+
+export interface ApiZenithRouteStop {
+  seq: number;
+  kind: 'PICKUP' | 'DROPOFF' | 'RETURN';
+  address: string;
+  lat: number;
+  lng: number;
+  status: 'PENDING' | 'ARRIVED' | 'WAITING' | 'DELIVERED' | 'NOT_DELIVERED';
+  waitSeconds: number;
+  evidencePhotoPath: string | null;
+  deliveredAt: string | null;
+}
+
+export type TipCustody = 'DIRECT' | 'CUSTODY';
+export type TipLevel = 'BUENO' | 'ESTRELLA' | 'SOLIDARIO';
+
+export interface ApiTipBenefit {
+  title: string;
+  description: string;
+  minLevel: TipLevel;
+}
+
+export interface ApiReputation {
+  points: number;
+  level: TipLevel;
+  levelLabel: string;
+  freeRideCredits: number;
+  nextLevelAt: number | null;
+  benefits: ApiTipBenefit[];
+}
+
+export interface ApiTip {
+  id: string;
+  rideId: string;
+  passengerId: string;
+  driverId: string;
+  amount: number;
+  custody: TipCustody;
+  points: number;
+  thanked: boolean;
+  createdAt: string;
+}
+
+export interface ApiDriverRewardLadderItem {
+  level: number;
+  name: string;
+  threshold: number;
+  claimed: boolean;
+  claimedAt: string | null;
+}
+
+export interface ApiDriverReward {
+  points: number;
+  nextRewardLevel: number | null;
+  nextRewardName: string | null;
+  nextRewardThreshold: number | null;
+  pointsRemaining: number;
+  progressRatio: number;
+  canRedeemNext: boolean;
+  ladder: ApiDriverRewardLadderItem[];
+}
+
+export type ApiDriverRewardRedemptionStatus = 'PENDING' | 'DELIVERED';
+
+export interface ApiDriverRewardRedemption {
+  id: string;
+  driverId: string;
+  level: number;
+  rewardName: string;
+  pointsAtRedeem: number;
+  status: ApiDriverRewardRedemptionStatus;
+  redeemedAt: string;
+  deliveredAt: string | null;
+}
+
+export interface ApiZenithRoute {
+  id: string;
+  requesterId: string;
+  driverId: string | null;
+  status: ApiZenithRouteStatus;
+  totalKm: number;
+  stopsCount: number;
+  basePrice: number;
+  extraKmPrice: number;
+  extraStopsPrice: number;
+  waitPrice: number;
+  returnPrice: number;
+  quotedPrice: number;
+  totalPrice: number;
+  commissionRate: number;
+  driverNet: number;
+  currentStopSeq: number;
+  offeredDriverId: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  completedAt: string | null;
+  stops: ApiZenithRouteStop[];
 }
 
 export interface ApiRideHistoryPage {

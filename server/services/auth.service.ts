@@ -381,3 +381,36 @@ export const getUserById = async (id: string): Promise<PublicUser | null> => {
   );
   return rows[0] ? toPublic(rows[0]) : null;
 };
+
+/**
+ * Cambio de rol (cliente <-> motorizado), mismo DNI/correo, sin crear otra cuenta.
+ * Pasar a 'driver' crea driver_profiles en PENDING si no existe (sin vehicle_category:
+ * igual que un conductor nuevo, queda fuera de despacho hasta elegir MOTO/AUTO y ser aprobado).
+ * El rol va dentro del JWT, así que se emite una sesión nueva (el front debe reemplazar sus tokens).
+ */
+export const switchRole = async (userId: string, deviceInfo?: string): Promise<Session> => {
+  return withTransaction(async (conn) => {
+    const [urows] = await conn.query<UserRow[]>(
+      `SELECT ${USER_FIELDS} FROM users WHERE id = ? FOR UPDATE`,
+      [userId]
+    );
+    const user = urows[0];
+    if (!user) throw new AuthError(404, 'Cuenta no encontrada.');
+    if (user.is_blocked === 1) throw new AuthError(403, 'Cuenta no disponible.');
+
+    const newRole: AppRole = user.role === 'driver' ? 'passenger' : 'driver';
+    if (newRole === 'driver') {
+      await conn.execute(
+        `INSERT IGNORE INTO driver_profiles (user_id, status) VALUES (?, 'PENDING')`,
+        [userId]
+      );
+    }
+    await conn.execute('UPDATE users SET role = ? WHERE id = ?', [newRole, userId]);
+    await conn.execute(
+      `INSERT INTO audit_logs (actor_id, actor_role, action, target_type, target_id) VALUES (?, ?, 'ROLE_SWITCH', 'user', ?)`,
+      [userId, newRole, userId]
+    );
+    user.role = newRole;
+    return createSession(conn, user, deviceInfo);
+  });
+};

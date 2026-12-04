@@ -18,7 +18,11 @@ export type RealtimeEvent =
   | { type: 'destination_change'; rideId: string }                   // cliente/motorizado: cambio de destino propuesto/decidido
   | { type: 'sos'; eventId: string; emergencyType: string }          // soporte: se reportó una emergencia
   | { type: 'wait_escalation'; rideId: string }                      // soporte: espera vencida, escalada
-  | { type: 'scheduled_no_driver'; scheduledRideId: string };        // cliente: su reserva TAXI no encontró conductor a T-30
+  | { type: 'scheduled_no_driver'; scheduledRideId: string }         // cliente: su reserva TAXI no encontró conductor a T-30
+  | { type: 'zenith-route.offer'; routeId: string }                  // motorizado: tienes una oferta nueva de Ruta ZÉNITH
+  | { type: 'zenith-route'; routeId: string; status: string }        // cliente/motorizado: la Ruta ZÉNITH cambió
+  | { type: 'tip'; rideId: string; tipId: string; amount: number; passengerName: string } // motorizado: te dejaron propina
+  | { type: 'tip.thanks'; rideId: string };                          // cliente: el motorizado agradeció la propina
 
 export interface PendingNotice {
   userId: string;

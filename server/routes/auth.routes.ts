@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import {
   AuthError, startRegistration, completeRegistration, login, refreshSession,
-  logout, startPasswordReset, completePasswordReset, getUserById,
+  logout, startPasswordReset, completePasswordReset, getUserById, switchRole,
 } from '../services/auth.service';
 import { requireSession, SessionRequest } from '../middlewares/session.middleware';
 
@@ -82,6 +82,13 @@ router.get('/me', requireSession, handle(async (req) => {
   const user = sub ? await getUserById(sub) : null;
   if (!user) throw new AuthError(404, 'Cuenta no encontrada.');
   return { user };
+}));
+
+// Cambio de rol cliente <-> motorizado (misma cuenta). Emite sesión nueva (rol va en el JWT).
+router.post('/switch-role', requireSession, handle(async (req) => {
+  const sub = (req as SessionRequest).session?.sub;
+  if (!sub) throw new AuthError(401, 'Debes iniciar sesión.');
+  return switchRole(sub, device(req));
 }));
 
 export default router;

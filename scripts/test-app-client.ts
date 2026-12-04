@@ -81,7 +81,7 @@ const main = async () => {
         await pool.query(`DELETE FROM idempotency_keys WHERE resource_id IN (${rp})`, rIds);
         await pool.query(`DELETE FROM rides WHERE id IN (${rp})`, rIds);
       }
-      for (const [t, c] of [['drivers_online', 'driver_id'], ['refresh_tokens', 'user_id'], ['audit_logs', 'actor_id'], ['wallets', 'driver_id'], ['driver_profiles', 'user_id']]) {
+      for (const [t, c] of [['drivers_online', 'driver_id'], ['refresh_tokens', 'user_id'], ['audit_logs', 'actor_id'], ['wallets', 'driver_id'], ['driver_reward_redemptions', 'driver_id'], ['driver_reward_points_log', 'driver_id'], ['driver_profiles', 'user_id']]) {
         await pool.query(`DELETE FROM ${t} WHERE ${c} IN (${ph})`, ids);
       }
       await pool.query(`DELETE FROM users WHERE id IN (${ph})`, ids);

@@ -16,6 +16,10 @@ import type {
   ApiDispute, ApiDisputeAppeal, DisputeCategory,
   ApiRouteDeviationAlert,
   ApiScheduledRide, ApiTaxiChecklist,
+  ApiEntrepreneurQr, QrProvider,
+  ApiZenithRoute, ApiZenithRouteQuote, ApiZenithRouteStopInput,
+  ApiReputation, ApiTip, TipCustody,
+  ApiDriverReward, ApiDriverRewardRedemption,
 } from './types';
 
 export const MIN_PASSWORD = 6;
@@ -52,6 +56,13 @@ export const AuthApi = {
     const r = await api<{ user: ApiUser }>('GET', '/auth/me');
     updateSessionUser(r.user);
     return r.user;
+  },
+
+  /** Cambia de rol (cliente <-> motorizado) en la misma cuenta. */
+  async switchRole() {
+    const s = await api<ApiSession>('POST', '/auth/switch-role', {});
+    saveSession(s);
+    return s.user;
   },
 
   async logout() {
@@ -439,6 +450,81 @@ export const DriverApi = {
     (await api<{ ride: ApiRide }>('POST', `/rides/${encodeURIComponent(rideId)}/verify-otp`, { code })).ride,
   verifyDeliveryOtp: async (rideId: string, code: string) =>
     (await api<{ ride: ApiRide }>('POST', `/rides/${encodeURIComponent(rideId)}/verify-delivery-otp`, { code })).ride,
+  /** Envío Emprendedor: el motorizado avisa que el cliente final dijo "ya pagué". */
+  entrepreneurAnnounce: async (rideId: string) =>
+    (await api<{ ride: ApiRide }>('POST', `/rides/${encodeURIComponent(rideId)}/entrepreneur/announce`)).ride,
+};
+
+// ---------------------------------------------------------------- Envío Emprendedor
+export const EntrepreneurApi = {
+  getQr: async () => (await api<{ qr: ApiEntrepreneurQr | null }>('GET', '/entrepreneur/qr')).qr,
+  uploadQr: async (provider: QrProvider, photo: File) => {
+    const form = new FormData();
+    form.set('provider', provider);
+    form.set('qr', photo);
+    return (await apiUpload<{ qr: ApiEntrepreneurQr }>('/entrepreneur/qr', form)).qr;
+  },
+  qrFileUrl: (userId: string) => `/entrepreneur/qr/${encodeURIComponent(userId)}/file`,
+  /** Solo el emprendedor (pasajero que pidió el envío) confirma, tras ver que le llegó a su Yape/Plin. */
+  confirmPayment: async (rideId: string) =>
+    (await api<{ ride: ApiRide }>('POST', `/rides/${encodeURIComponent(rideId)}/entrepreneur/confirm`)).ride,
+};
+
+// ---------------------------------------------------------------- Ruta ZÉNITH Multipuntos
+export const ZenithRouteApi = {
+  quote: async (pickup: ApiZenithRouteStopInput, dropoffs: ApiZenithRouteStopInput[]) =>
+    (await api<{ quote: ApiZenithRouteQuote }>('POST', '/zenith-route/quote', { pickup, dropoffs })).quote,
+  request: async (pickup: ApiZenithRouteStopInput, dropoffs: ApiZenithRouteStopInput[]) =>
+    (await api<{ route: ApiZenithRoute }>('POST', '/zenith-route/request', { pickup, dropoffs })).route,
+  mine: async () => (await api<{ routes: ApiZenithRoute[] }>('GET', '/zenith-route/mine')).routes,
+  get: async (routeId: string) =>
+    (await api<{ route: ApiZenithRoute }>('GET', `/zenith-route/${encodeURIComponent(routeId)}`)).route,
+  accept: async (routeId: string) =>
+    (await api<{ route: ApiZenithRoute }>('POST', `/zenith-route/${encodeURIComponent(routeId)}/accept`)).route,
+  reject: (routeId: string) =>
+    api<Record<string, never>>('POST', `/zenith-route/${encodeURIComponent(routeId)}/reject`),
+  start: async (routeId: string) =>
+    (await api<{ route: ApiZenithRoute }>('POST', `/zenith-route/${encodeURIComponent(routeId)}/start`)).route,
+  arrive: async (routeId: string, seq: number) =>
+    (await api<{ route: ApiZenithRoute }>('POST', `/zenith-route/${encodeURIComponent(routeId)}/stops/${seq}/arrive`)).route,
+  delivered: async (routeId: string, seq: number) =>
+    (await api<{ route: ApiZenithRoute }>('POST', `/zenith-route/${encodeURIComponent(routeId)}/stops/${seq}/delivered`)).route,
+  notDelivered: async (routeId: string, seq: number, evidence: File) => {
+    const form = new FormData();
+    form.set('evidence', evidence);
+    return (await apiUpload<{ route: ApiZenithRoute }>(`/zenith-route/${encodeURIComponent(routeId)}/stops/${seq}/not-delivered`, form)).route;
+  },
+};
+
+// ---------------------------------------------------------------- Propinas + reputación del cliente
+export const TipApi = {
+  /** El cliente deja propina al terminar el pedido (junto con la calificación). */
+  give: (rideId: string, amount: number, custody: TipCustody) =>
+    api<{ tip: ApiTip; reputation: ApiReputation }>('POST', `/tips/rides/${encodeURIComponent(rideId)}/tip`, { amount, custody }),
+  /** El motorizado agradece la propina (dispara el aviso al cliente). */
+  thank: (tipId: string) => api<Record<string, never>>('POST', `/tips/${encodeURIComponent(tipId)}/thank`),
+  reputation: async () => (await api<{ reputation: ApiReputation }>('GET', '/tips/reputation/me')).reputation,
+  redeemFreeRide: async () => (await api<{ reputation: ApiReputation }>('POST', '/tips/reputation/redeem-free-ride')).reputation,
+  myTips: async () => (await api<{ tips: ApiTip[] }>('GET', '/tips/mine')).tips,
+};
+
+// ---------------------------------------------------------------- Recompensas en escalera (motorizados/taxistas)
+export const DriverRewardsApi = {
+  /** Puntos actuales, siguiente premio, barra de progreso, ciclo actual. */
+  me: async () => (await api<{ reward: ApiDriverReward }>('GET', '/driver-rewards/me')).reward,
+  /** Canjea el siguiente premio de la escalera (nunca otro, nunca repetido en el mismo ciclo). */
+  redeem: (): Promise<{ reward: ApiDriverReward; redemption: ApiDriverRewardRedemption }> =>
+    api<{ reward: ApiDriverReward; redemption: ApiDriverRewardRedemption }>('POST', '/driver-rewards/redeem'),
+  myRedemptions: async () => (await api<{ redemptions: ApiDriverRewardRedemption[] }>('GET', '/driver-rewards/mine')).redemptions,
+};
+
+// ---------------------------------------------------------------- Panel admin: recompensas de conductores
+export const AdminDriverRewardsApi = {
+  pending: async () => (await api<{ redemptions: (ApiDriverRewardRedemption & { driverName: string | null; driverPhone: string | null })[] }>(
+    'GET', '/admin/driver-rewards/pending'
+  )).redemptions,
+  deliver: (redemptionId: string) =>
+    api<{ redemption: ApiDriverRewardRedemption }>('POST', `/admin/driver-rewards/${encodeURIComponent(redemptionId)}/deliver`),
 };
 
 // ---------------------------------------------------------------- Direcciones (OpenStreetMap vía servidor)

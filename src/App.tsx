@@ -3,7 +3,7 @@
  * Sesión propia (celular + clave) -> pantalla de cliente o de motorizado según el rol.
  */
 import React, { useEffect, useState } from 'react';
-import { LogOut, Car, User as UserIcon, Store, ShieldCheck, Wallet, FileText, History } from 'lucide-react';
+import { LogOut, Car, User as UserIcon, Store, ShieldCheck, Wallet, FileText, History, ArrowLeftRight } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { AuthApi } from './api/endpoints';
 import { ApiError, getSessionUser, hasSession, onSessionChange } from './api/http';
@@ -25,6 +25,7 @@ export default function App() {
   const [user, setUser] = useState<ApiUser | null>(getSessionUser());
   const [checking, setChecking] = useState(hasSession());
   const [view, setView] = useState<View>('home');
+  const [switchingRole, setSwitchingRole] = useState(false);
 
   // Mantener la vista al día con la sesión (login, renovación fallida, logout).
   useEffect(() => onSessionChange((u) => {
@@ -77,6 +78,22 @@ export default function App() {
 
   const isDriver = user?.role === 'driver';
 
+  const handleSwitchRole = async () => {
+    if (!user || switchingRole) return;
+    const target = isDriver ? 'Cliente' : 'Motorizado';
+    if (!window.confirm(`¿Cambiar a modo ${target}?`)) return;
+    setSwitchingRole(true);
+    try {
+      const updated = await AuthApi.switchRole();
+      setUser(updated);
+      setView('home');
+    } catch (err) {
+      window.alert(err instanceof ApiError ? err.message : 'No se pudo cambiar de rol. Intenta de nuevo.');
+    } finally {
+      setSwitchingRole(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-[#050505] text-white font-sans overflow-x-hidden">
       <header className="fixed top-0 left-0 right-0 z-[1000] bg-[#050505]/85 backdrop-blur-xl border-b border-white/5">
@@ -96,6 +113,15 @@ export default function App() {
                 </p>
                 <p className="text-sm font-bold truncate max-w-[140px]">{user.fullName}</p>
               </div>
+              <button
+                onClick={handleSwitchRole}
+                disabled={switchingRole}
+                className="p-2.5 bg-white/5 hover:bg-[#39FF14]/10 hover:text-[#39FF14] rounded-xl border border-white/10 disabled:opacity-50"
+                aria-label="Cambiar de rol"
+                title={isDriver ? 'Cambiar a modo Cliente' : 'Cambiar a modo Motorizado'}
+              >
+                <ArrowLeftRight size={16} />
+              </button>
               <button
                 onClick={() => setView((v) => (v === 'history' ? 'home' : 'history'))}
                 className={`p-2.5 rounded-xl border ${view === 'history' ? 'bg-[#39FF14]/10 border-[#39FF14] text-[#39FF14]' : 'bg-white/5 border-white/10 hover:border-white/20'}`}

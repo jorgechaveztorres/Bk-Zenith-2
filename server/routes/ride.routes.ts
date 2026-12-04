@@ -7,6 +7,7 @@ import { ChatService } from '../services/chat.service';
 import { SosService } from '../services/sos.service';
 import { WaitEscalationService } from '../services/wait-escalation.service';
 import { TrackingService } from '../services/tracking.service';
+import { EntrepreneurService } from '../services/entrepreneur.service';
 import { HttpError } from '../services/http-error';
 import type { ServerQuoteResult } from '../services/pricing.service';
 
@@ -35,9 +36,21 @@ router.post('/request', requireAppRole(['passenger', 'driver']), handle(async (r
     paymentMethod: req.body?.paymentMethod,
     idempotencyKey: req.body?.idempotencyKey,
     delivery: req.body?.delivery,
+    isEntrepreneurDelivery: req.body?.isEntrepreneurDelivery,
   });
   return { ride: r.ride, otpCode: r.otpCode, idempotent: r.idempotent };
 }, 201));
+
+// ---------------------------------------------------------------- Envío Emprendedor
+router.post('/:id/entrepreneur/announce', requireAppRole(['driver']), handle(async (req) => {
+  await EntrepreneurService.announcePayment(req.params.id, uid(req));
+  return { ride: await RideService.getRide(req.params.id, uid(req), isAdmin(req)) };
+}));
+
+router.post('/:id/entrepreneur/confirm', requireAppRole(['passenger', 'driver']), handle(async (req) => {
+  await EntrepreneurService.confirmPayment(req.params.id, uid(req));
+  return { ride: await RideService.getRide(req.params.id, uid(req), isAdmin(req)) };
+}));
 
 router.get('/active', handle(async (req) => ({ ride: await RideService.getActiveRide(uid(req)) })));
 

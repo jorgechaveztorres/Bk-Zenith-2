@@ -101,6 +101,8 @@ const cleanup = async () => {
   await pool.query(`DELETE FROM idempotency_keys WHERE idem_key LIKE 'test-sos-idem-push-%'`);
   if (ids.length) {
     const ph = ids.map(() => '?').join(',');
+    await pool.query(`DELETE FROM driver_reward_redemptions WHERE driver_id IN (${ph})`, ids);
+    await pool.query(`DELETE FROM driver_reward_points_log WHERE driver_id IN (${ph})`, ids);
     await pool.query(`DELETE FROM users WHERE id IN (${ph})`, ids);
   }
 };

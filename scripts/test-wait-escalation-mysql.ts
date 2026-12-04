@@ -59,6 +59,8 @@ const cleanup = async () => {
     await pool.query(`DELETE FROM drivers_online WHERE driver_id IN (${ph})`, ids);
     await pool.query(`DELETE FROM refresh_tokens WHERE user_id IN (${ph})`, ids);
     await pool.query(`DELETE FROM wallets WHERE driver_id IN (${ph})`, ids);
+    await pool.query(`DELETE FROM driver_reward_redemptions WHERE driver_id IN (${ph})`, ids);
+    await pool.query(`DELETE FROM driver_reward_points_log WHERE driver_id IN (${ph})`, ids);
     await pool.query(`DELETE FROM users WHERE id IN (${ph})`, ids);
   }
   await pool.query(`DELETE FROM otp_codes WHERE phone IN (${EMAILS.map(() => '?').join(',')})`, EMAILS);

@@ -14,6 +14,10 @@ import destinationChangeRoutes from './destination-change.routes';
 import disputeRoutes from './dispute.routes';
 import driverSafetyRoutes from './driver-safety.routes';
 import taxiRoutes from './taxi.routes';
+import entrepreneurRoutes from './entrepreneur.routes';
+import zenithRouteRoutes from './zenith-route.routes';
+import tipRoutes from './tip.routes';
+import driverRewardsRoutes from './driver-rewards.routes';
 
 const router = Router();
 
@@ -32,5 +36,9 @@ router.use('/driver', driverDocumentsRoutes);
 router.use('/driver-safety', driverSafetyRoutes);
 router.use('/push', pushRoutes);
 router.use('/taxi', taxiRoutes);
+router.use('/entrepreneur', entrepreneurRoutes);
+router.use('/zenith-route', zenithRouteRoutes);
+router.use('/tips', tipRoutes);
+router.use('/driver-rewards', driverRewardsRoutes);
 
 export default router;
