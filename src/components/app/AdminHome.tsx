@@ -71,6 +71,30 @@ const TABS: { key: DriverReviewStatus; label: string }[] = [
   { key: 'SUSPENDED', label: 'Suspendidos' },
 ];
 
+type SectionKey =
+  | 'dashboard' | 'drivers' | 'users' | 'chats' | 'tracking' | 'rides' | 'settings' | 'restaurants' | 'finance' | 'auditlog'
+  | 'topups' | 'cancellations' | 'sos' | 'wait' | 'audit' | 'rewards';
+
+/** Solo para la barra lateral de escritorio (lg+); el grid de botones del celular no se toca. */
+const SIDEBAR_ITEMS: { key: SectionKey; label: string; icon?: React.ComponentType<{ size?: number }> }[] = [
+  { key: 'dashboard', label: 'Resumen', icon: LayoutDashboard },
+  { key: 'drivers', label: 'Motorizados' },
+  { key: 'users', label: 'Usuarios', icon: Users },
+  { key: 'chats', label: 'Chats', icon: MessageSquare },
+  { key: 'tracking', label: 'GPS', icon: Navigation },
+  { key: 'rides', label: 'Pedidos', icon: History },
+  { key: 'finance', label: 'Finanzas', icon: DollarSign },
+  { key: 'restaurants', label: 'Restaurantes', icon: Store },
+  { key: 'auditlog', label: 'Bitácora', icon: ScrollText },
+  { key: 'settings', label: 'Ajustes', icon: SettingsIcon },
+  { key: 'topups', label: 'Recargas', icon: Wallet },
+  { key: 'cancellations', label: 'Cancelaciones', icon: ShieldAlert },
+  { key: 'sos', label: 'SOS/Chat', icon: Siren },
+  { key: 'wait', label: 'Espera', icon: Clock },
+  { key: 'audit', label: 'Auditoría', icon: ListChecks },
+  { key: 'rewards', label: 'Canjes', icon: Star },
+];
+
 export default function AdminHome() {
   const [section, setSection] = useState<
     'dashboard' | 'drivers' | 'users' | 'chats' | 'tracking' | 'rides' | 'settings' | 'restaurants' | 'finance' | 'auditlog'
@@ -125,13 +149,32 @@ export default function AdminHome() {
   };
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center gap-2 text-on-primary">
+    <div className="lg:flex lg:items-start lg:gap-6">
+      <aside className="hidden lg:flex lg:flex-col lg:w-56 lg:shrink-0 lg:sticky lg:top-4 gap-1">
+        <div className="flex items-center gap-2 text-on-primary mb-3">
+          <ShieldCheck size={22} />
+          <h2 className="text-lg font-bold">Panel admin</h2>
+        </div>
+        {SIDEBAR_ITEMS.map((item) => (
+          <button
+            key={item.key}
+            type="button"
+            onClick={() => setSection(item.key)}
+            className={`w-full text-left px-3 py-2 rounded-zn-sm border text-xs font-bold uppercase flex items-center gap-2 ${section === item.key ? 'border-primary text-primary bg-surface' : 'border-outline text-on-primary/70'}`}
+          >
+            {item.icon ? <item.icon size={14} /> : null}
+            {item.label}
+          </button>
+        ))}
+      </aside>
+
+      <div className="flex-1 min-w-0 space-y-4">
+      <div className="flex items-center gap-2 text-on-primary lg:hidden">
         <ShieldCheck size={22} />
         <h2 className="text-lg font-bold">Panel admin</h2>
       </div>
 
-      <div className="grid grid-cols-3 gap-1 text-[9px] uppercase font-bold">
+      <div className="grid grid-cols-3 gap-1 text-[9px] uppercase font-bold lg:hidden">
         <button
           type="button"
           onClick={() => setSection('dashboard')}
@@ -350,6 +393,7 @@ export default function AdminHome() {
       )}
       </>
       )}
+      </div>
     </div>
   );
 }
