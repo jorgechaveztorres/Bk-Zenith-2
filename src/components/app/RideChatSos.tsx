@@ -61,6 +61,7 @@ export default function RideChatSos({
   const [pressuredSent, setPressuredSent] = useState(false);
   const [paymentRefusalSent, setPaymentRefusalSent] = useState(false);
   const [confirmingPaymentRefusal, setConfirmingPaymentRefusal] = useState(false);
+  const [packageIncidentMenuOpen, setPackageIncidentMenuOpen] = useState(false);
   const [packageIncidentType, setPackageIncidentType] = useState<'ROBO_ASALTO' | 'ACCIDENTE' | null>(null);
   const [packageIncidentSent, setPackageIncidentSent] = useState(false);
   const isTaxiPassenger = role === 'passenger' && orderType === 'TAXI';
@@ -313,6 +314,14 @@ export default function RideChatSos({
                 <a href="tel:105" className="flex items-center justify-center gap-2 bg-zenith-error text-on-zenith-error rounded-zn-md py-2.5 text-xs font-semibold">
                   <PhoneCall size={14} />Llamar 105 (Policía)
                 </a>
+                {emergencyContactPhone && (
+                  <a href={`tel:${emergencyContactPhone}`} className="flex items-center justify-center gap-2 border border-zenith-error/40 text-on-error-container rounded-zn-md py-2.5 text-xs font-semibold">
+                    <PhoneCall size={14} />Llamar a mi contacto de emergencia
+                  </a>
+                )}
+                <GhostButton type="button" disabled={busy} className="!border-zenith-error/40 !text-on-error-container !text-xs !py-2.5" onClick={() => setOpen('chat')}>
+                  Hablar con soporte
+                </GhostButton>
               </div>
             ) : paymentRefusalSent ? (
               <div className="flex items-start gap-2 text-on-error-container">
@@ -393,6 +402,19 @@ export default function RideChatSos({
                   </GhostButton>
                 </div>
               </div>
+            ) : packageIncidentMenuOpen ? (
+              <div className="space-y-2">
+                <p className="text-xs text-on-error-container">¿Qué pasó con el paquete?</p>
+                <div className="grid grid-cols-1 gap-1.5">
+                  <GhostButton type="button" disabled={busy} className="!border-zenith-error/40 !text-on-error-container !text-xs !py-2.5" onClick={() => setPackageIncidentType('ROBO_ASALTO')}>
+                    Me robaron el paquete
+                  </GhostButton>
+                  <GhostButton type="button" disabled={busy} className="!border-zenith-error/40 !text-on-error-container !text-xs !py-2.5" onClick={() => setPackageIncidentType('ACCIDENTE')}>
+                    Tuve un accidente con el paquete
+                  </GhostButton>
+                  <GhostButton type="button" disabled={busy} onClick={() => setPackageIncidentMenuOpen(false)}>Cancelar</GhostButton>
+                </div>
+              </div>
             ) : (
               <>
                 <p className="text-xs text-on-error-container">¿Qué está pasando?</p>
@@ -400,14 +422,11 @@ export default function RideChatSos({
                   <GhostButton type="button" disabled={busy} className="!border-zenith-error/40 !text-on-error-container !text-xs !py-2.5" onClick={breakdownTransfer}>
                     Avería / necesito reasignación
                   </GhostButton>
+                  <GhostButton type="button" disabled={busy} className="!border-zenith-error/40 !text-on-error-container !text-xs !py-2.5" onClick={() => setPackageIncidentMenuOpen(true)}>
+                    Me robaron / tuve accidente con el paquete
+                  </GhostButton>
                   <GhostButton type="button" disabled={busy} className="!border-zenith-error/40 !text-on-error-container !text-xs !py-2.5" onClick={driverMedicalEmergencyEnd}>
                     Tengo una emergencia de salud
-                  </GhostButton>
-                  <GhostButton type="button" disabled={busy} className="!border-zenith-error/40 !text-on-error-container !text-xs !py-2.5" onClick={() => setPackageIncidentType('ROBO_ASALTO')}>
-                    Me robaron el paquete
-                  </GhostButton>
-                  <GhostButton type="button" disabled={busy} className="!border-zenith-error/40 !text-on-error-container !text-xs !py-2.5" onClick={() => setPackageIncidentType('ACCIDENTE')}>
-                    Tuve un accidente con el paquete
                   </GhostButton>
                   <GhostButton type="button" disabled={busy} className="!border-zenith-error/40 !text-on-error-container !text-xs !py-2.5" onClick={() => setConfirmingPaymentRefusal(true)}>
                     El cliente no quiere pagar
@@ -465,30 +484,23 @@ export default function RideChatSos({
               </>
             )
           ) : isDeliveryPassenger ? (
-            sosSent ? (
-              <div className="flex items-start gap-2 text-on-error-container">
-                <CheckCircle2 size={16} className="shrink-0 mt-0.5" />
-                <p className="text-xs">Soporte fue notificado con tu ubicación. Te sigue acompañando en vivo.</p>
+            <>
+              <p className="text-xs text-on-error-container">¿Qué está pasando con tu pedido?</p>
+              <div className="grid grid-cols-1 gap-1.5">
+                <GhostButton type="button" disabled={busy} className="!border-zenith-error/40 !text-on-error-container !text-xs !py-2.5" onClick={() => setOpen('chat')}>
+                  Mi paquete no llegó
+                </GhostButton>
+                <GhostButton type="button" disabled={busy} className="!border-zenith-error/40 !text-on-error-container !text-xs !py-2.5" onClick={() => setOpen('chat')}>
+                  Se equivocó de dirección
+                </GhostButton>
+                <GhostButton type="button" disabled={busy} className="!border-zenith-error/40 !text-on-error-container !text-xs !py-2.5" onClick={() => setOpen('chat')}>
+                  Mi paquete llegó dañado
+                </GhostButton>
+                <GhostButton type="button" disabled={busy} className="!border-zenith-error/40 !text-on-error-container !text-xs !py-2.5" onClick={() => setOpen('chat')}>
+                  Quiero cambiar la dirección
+                </GhostButton>
               </div>
-            ) : (
-              <>
-                <p className="text-xs text-on-error-container">¿Qué está pasando con tu pedido?</p>
-                <div className="grid grid-cols-1 gap-1.5">
-                  <GhostButton type="button" disabled={busy} className="!border-zenith-error/40 !text-on-error-container !text-xs !py-2.5" onClick={() => reportSos('PROBLEMA_CON_MOTORIZADO')}>
-                    No encuentro a mi repartidor / no contesta
-                  </GhostButton>
-                  <GhostButton type="button" disabled={busy} className="!border-zenith-error/40 !text-on-error-container !text-xs !py-2.5" onClick={() => reportSos('ACCIDENTE')}>
-                    Hubo un accidente
-                  </GhostButton>
-                  <GhostButton type="button" disabled={busy} className="!border-zenith-error/40 !text-on-error-container !text-xs !py-2.5" onClick={() => reportSos('ROBO_ASALTO')}>
-                    Me robaron / intento de robo
-                  </GhostButton>
-                  <GhostButton type="button" disabled={busy} className="!border-zenith-error/40 !text-on-error-container !text-xs !py-2.5" onClick={() => reportSos('OTRO')}>
-                    Otro problema con mi pedido
-                  </GhostButton>
-                </div>
-              </>
-            )
+            </>
           ) : sosSent ? (
             <div className="flex items-start gap-2 text-on-error-container">
               <CheckCircle2 size={16} className="shrink-0 mt-0.5" />

@@ -375,6 +375,7 @@ export default function DriverHome({ user }: { user: ApiUser }) {
         <RideChatSos
           rideId={ride.id} myUserId={user.id} fallbackLat={ride.origin.lat} fallbackLng={ride.origin.lng}
           orderType={ride.orderType} role="driver" rideStatus={ride.status} forgotItemStatus={ride.forgotItemStatus}
+          emergencyContactPhone={user.emergencyContactPhone}
           onRideChanged={() => void refreshRide(ride.id)}
         />
       </div>
