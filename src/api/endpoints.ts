@@ -21,6 +21,7 @@ import type {
   ApiZenithRoute, ApiZenithRouteQuote, ApiZenithRouteStopInput,
   ApiReputation, ApiTip, TipCustody,
   ApiDriverReward, ApiDriverRewardRedemption,
+  GeoPoint, ApiDrivingRoute,
 } from './types';
 
 export const MIN_PASSWORD = 6;
@@ -101,9 +102,9 @@ const newIdempotencyKey = (): string =>
     : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
 export const RidesApi = {
-  request: async (quote: ApiQuote, paymentMethod: string, delivery?: DeliveryDetails, idempotencyKey = newIdempotencyKey()) => {
+  request: async (quote: ApiQuote, paymentMethod: string, delivery?: DeliveryDetails, idempotencyKey = newIdempotencyKey(), isEntrepreneurDelivery?: boolean) => {
     const r = await api<{ ride: ApiRide; otpCode: string }>('POST', '/rides/request', {
-      quote, paymentMethod, delivery, idempotencyKey,
+      quote, paymentMethod, delivery, idempotencyKey, isEntrepreneurDelivery,
     });
     return { ...r.ride, otpCode: r.otpCode };
   },
@@ -645,4 +646,10 @@ export const GeoApi = {
   search: async (q: string) => (await api<{ results: Place[] }>('GET', `/geo/search?q=${encodeURIComponent(q)}`)).results,
   reverse: async (lat: number, lng: number) =>
     (await api<{ place: Place }>('GET', `/geo/reverse?lat=${lat}&lng=${lng}`)).place,
+  /** Ruta en auto (para dibujar en el mapa y navegar dentro de la app, sin salir a Waze/Google Maps). */
+  route: async (origin: GeoPoint, destination: GeoPoint) =>
+    (await api<{ route: ApiDrivingRoute }>(
+      'GET',
+      `/geo/route?originLat=${origin.lat}&originLng=${origin.lng}&destLat=${destination.lat}&destLng=${destination.lng}`,
+    )).route,
 };

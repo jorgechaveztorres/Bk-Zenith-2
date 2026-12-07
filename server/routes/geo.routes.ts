@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import { requireSession } from '../middlewares/session.middleware';
 import { searchAddress, reverseGeocode } from '../services/geocode.service';
+import { getDrivingRoute } from '../services/route.service';
 import { HttpError } from '../services/http-error';
 
 const router = Router();
@@ -29,5 +30,10 @@ router.get('/search', handle(async (req) => ({ results: await searchAddress(req.
 
 /** GET /api/geo/reverse?lat=-8.11&lng=-79.02 */
 router.get('/reverse', handle(async (req) => ({ place: await reverseGeocode(req.query.lat, req.query.lng) })));
+
+/** GET /api/geo/route?originLat=&originLng=&destLat=&destLng= — ruta en auto para navegar dentro de la app. */
+router.get('/route', handle(async (req) => ({
+  route: await getDrivingRoute(req.query.originLat, req.query.originLng, req.query.destLat, req.query.destLng),
+})));
 
 export default router;

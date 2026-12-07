@@ -43,6 +43,21 @@ export interface GeoPoint {
   lng: number;
 }
 
+export interface ApiRouteStep {
+  instruction: string;
+  distanceM: number;
+  durationS: number;
+  maneuverLat: number;
+  maneuverLng: number;
+}
+
+export interface ApiDrivingRoute {
+  distanceM: number;
+  durationS: number;
+  geometry: [number, number][];
+  steps: ApiRouteStep[];
+}
+
 export interface Place extends GeoPoint {
   address: string;
 }

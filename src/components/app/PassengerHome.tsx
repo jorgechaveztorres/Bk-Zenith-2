@@ -41,6 +41,7 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
   const [receptorPhone, setReceptorPhone] = useState('');
   const [notes, setNotes] = useState('');
   const [payment, setPayment] = useState<Payment>('cash');
+  const [isEntrepreneur, setIsEntrepreneur] = useState(false);
   const [quote, setQuote] = useState<ApiQuote | null>(null);
 
   const [busy, setBusy] = useState(false);
@@ -146,7 +147,7 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
       receptorName: receptorName.trim() || undefined,
       receptorPhone: receptorPhone || undefined,
       notes: notes.trim() || undefined,
-    });
+    }, undefined, isEntrepreneur);
     setRide(r);
     setQuote(null);
   });
@@ -383,6 +384,15 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
             <input className={smallInput} placeholder="Su celular" inputMode="numeric" value={receptorPhone} onChange={(e) => setReceptorPhone(e.target.value.replace(/\D/g, '').slice(0, 9))} />
           </div>
           <input className={smallInput} placeholder="Nota para el conductor" value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={200} />
+          <label className="flex items-start gap-2 text-xs text-on-surface-warm pt-1">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={isEntrepreneur}
+              onChange={(e) => setIsEntrepreneur(e.target.checked)}
+            />
+            <span>Es un Envío Emprendedor (a ti te pagan por Yape/Plin, no al conductor). Sube tu QR en "Mi QR de cobro" antes de pedir.</span>
+          </label>
         </div>
 
         <div className="grid grid-cols-3 gap-2">

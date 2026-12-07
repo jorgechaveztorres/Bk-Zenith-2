@@ -6,6 +6,7 @@
  * Guarda en memoria las respuestas repetidas (24 h) para ahorrar consultas pagadas.
  */
 import { HttpError } from './http-error';
+import { reserveMapboxCall } from './mapbox-usage.service';
 
 export interface GeoResult {
   address: string;
@@ -57,6 +58,7 @@ const shortAddress = (f: MapboxFeature): string => {
 
 const call = async (path: string, params: Record<string, string>): Promise<unknown> => {
   if (!TOKEN) throw new HttpError(502, 'El buscador de direcciones no está configurado. Intenta más tarde.');
+  await reserveMapboxCall('mapbox_geocoding', 'mapbox_geocoding_daily_cap', 2000);
   const url = `${BASE}${path}?${new URLSearchParams({ language: 'es', access_token: TOKEN, ...params })}`;
   let res: Response;
   try {

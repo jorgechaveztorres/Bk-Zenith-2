@@ -5,12 +5,14 @@
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Power, Navigation, MapPin, Clock, CheckCircle2, X, Wifi, WifiOff } from 'lucide-react';
-import { DriverApi, RidesApi } from '../../api/endpoints';
+import { DriverApi, RidesApi, GeoApi } from '../../api/endpoints';
 import { errorMessage } from '../../api/http';
 import { useRealtime, useRealtimeConnected, usePolling } from '../../api/hooks';
-import { currentFix, watchFix, navUrl, Fix } from '../../api/gps';
-import { ACTIVE_RIDE_STATUSES, ApiOffer, ApiRide, ApiUser } from '../../api/types';
+import { currentFix, watchFix, navUrl, distanceMeters, Fix } from '../../api/gps';
+import { speak } from '../../api/voice';
+import { ACTIVE_RIDE_STATUSES, ApiOffer, ApiRide, ApiUser, ApiDrivingRoute } from '../../api/types';
 import { Card, PrimaryButton, GhostButton, ErrorText, Row, PlaceLine, soles, STATUS_LABEL, PAYMENT_LABEL } from './ui';
+import ZenithMap from './ZenithMap';
 import RideChatSos from './RideChatSos';
 import WaitTimer from './WaitTimer';
 import DestinationChangePanel from './DestinationChangePanel';
@@ -30,9 +32,16 @@ export default function DriverHome({ user }: { user: ApiUser }) {
   const [error, setError] = useState('');
   const [done, setDone] = useState<ApiRide | null>(null);
   const [cxRequested, setCxRequested] = useState(false);
+  const [route, setRoute] = useState<ApiDrivingRoute | null>(null);
+  const [driverPos, setDriverPos] = useState<Fix | null>(null);
+  const [stepIdx, setStepIdx] = useState(0);
+  const [voiceOn, setVoiceOn] = useState(true);
+  const announcedFar = useRef(-1);
+  const announcedNear = useRef(-1);
 
   const lastFix = useRef<Fix | null>(null);
   const lastSent = useRef(0);
+  const lastSentPos = useRef<{ lat: number; lng: number } | null>(null);
   const stopWatch = useRef<(() => void) | null>(null);
   const cxRideId = useRef<string | null>(null);
   if (ride?.id !== cxRideId.current) {
@@ -104,15 +113,26 @@ export default function DriverHome({ user }: { user: ApiUser }) {
 
   const hasRide = ride !== null;
 
-  // Mientras está conectado: seguir el GPS y avisar al servidor (máx. cada 15 s, o antes si se movió).
+  // Mientras está conectado: seguir el GPS y avisar al servidor.
+  // Sin pedido: cada 15 s alcanza (nadie lo está mirando moverse en un mapa).
+  // Con pedido: el pasajero lo ve en vivo, así que se manda apenas se mueve >15 m
+  // (mínimo 1 s entre envíos) o, si no se mueve, igual cada 2.5 s de refresco.
   useEffect(() => {
     if (!online) return;
     let cancelled = false;
     void watchFix(
       (fix) => {
         lastFix.current = fix;
-        const due = Date.now() - lastSent.current > (hasRide ? 5000 : PRESENCE_EVERY_MS);
-        if (due) void sendPresence(fix, true).catch((err: unknown) => setError(errorMessage(err)));
+        if (hasRide) setDriverPos(fix);
+        const elapsed = Date.now() - lastSent.current;
+        const movedM = lastSentPos.current ? distanceMeters(lastSentPos.current, fix) : Infinity;
+        const due = hasRide
+          ? elapsed > 2500 || (elapsed > 1000 && movedM > 15)
+          : elapsed > PRESENCE_EVERY_MS;
+        if (due) {
+          lastSentPos.current = { lat: fix.lat, lng: fix.lng };
+          void sendPresence(fix, true).catch((err: unknown) => setError(errorMessage(err)));
+        }
       },
       (msg) => setError(msg)
     ).then((stop) => {
@@ -165,6 +185,61 @@ export default function DriverHome({ user }: { user: ApiUser }) {
   // Red de seguridad si el WebSocket está caído.
   usePolling(loadOffer, online && !ride && !offer, 4000, 30000);
   usePolling(loadRide, !!ride, 5000, 30000);
+
+  // ------------------------------------------------------------ Ruta propia (Mapbox Directions)
+  // Se recalcula al cambiar de etapa (recojo -> entrega) o cuando el conductor avanzó bastante
+  // (>80 m) y ya pasó un mínimo de tiempo; con un techo de 45 s aunque se mueva poco.
+  // Esto + el freno de gasto del servidor (mapbox-usage.service) evitan que un error aquí
+  // vuelva a generar un gasto descontrolado en Mapbox.
+  const navTarget = ride ? (ride.status === 'IN_PROGRESS' ? ride.destination : ride.origin) : null;
+  const lastRouteAt = useRef(0);
+  const lastRouteOrigin = useRef<{ lat: number; lng: number } | null>(null);
+  useEffect(() => {
+    if (!navTarget || !driverPos) return;
+    const now = Date.now();
+    const elapsed = now - lastRouteAt.current;
+    const movedM = lastRouteOrigin.current ? distanceMeters(lastRouteOrigin.current, driverPos) : Infinity;
+    const shouldRefetch = elapsed > 45_000 || (elapsed > 15_000 && movedM > 80);
+    if (!shouldRefetch) return;
+    lastRouteAt.current = now;
+    lastRouteOrigin.current = { lat: driverPos.lat, lng: driverPos.lng };
+    GeoApi.route({ lat: driverPos.lat, lng: driverPos.lng }, { lat: navTarget.lat, lng: navTarget.lng })
+      .then(setRoute)
+      .catch(() => setRoute(null)); // sin ruta propia: el mapa cae a la línea recta y quedan los botones de Waze/Google Maps
+  }, [navTarget?.lat, navTarget?.lng, driverPos, ride?.status]);
+
+  useEffect(() => {
+    setRoute(null);
+    lastRouteAt.current = 0;
+    lastRouteOrigin.current = null;
+  }, [ride?.id, ride?.status]);
+
+  // Cada vez que llega una ruta nueva, el paso 0 ya corresponde al siguiente giro
+  // desde la posición actual (Mapbox recalcula desde ahí), así que se reinicia el avance.
+  useEffect(() => {
+    setStepIdx(0);
+    announcedFar.current = -1;
+    announcedNear.current = -1;
+  }, [route]);
+
+  // Voz: avisa el giro con anticipación (~250 m) y otra vez justo antes (~35 m),
+  // y recién ahí avanza al siguiente paso. Nunca llama a Mapbox: solo lee los
+  // pasos que ya vinieron en la ruta y usa la voz del teléfono.
+  useEffect(() => {
+    if (!voiceOn || !route || !driverPos || route.steps.length === 0) return;
+    const i = Math.min(stepIdx, route.steps.length - 1);
+    const step = route.steps[i];
+    const d = distanceMeters(driverPos, { lat: step.maneuverLat, lng: step.maneuverLng });
+    if (d < 250 && announcedFar.current !== i) {
+      announcedFar.current = i;
+      speak(`En ${Math.round(d / 10) * 10} metros, ${step.instruction}`);
+    }
+    if (d < 35 && announcedNear.current !== i) {
+      announcedNear.current = i;
+      speak(step.instruction);
+      setStepIdx((n) => Math.min(n + 1, route.steps.length - 1));
+    }
+  }, [driverPos, route, stepIdx, voiceOn]);
 
   // Cuenta regresiva de la oferta.
   useEffect(() => {
@@ -304,6 +379,34 @@ export default function DriverHome({ user }: { user: ApiUser }) {
             />
           )}
           {ride.delivery?.notes && <Row label="Nota" value={ride.delivery.notes} />}
+
+          <ZenithMap
+            driver={driverPos ? { lat: driverPos.lat, lng: driverPos.lng } : null}
+            destination={target}
+            route={route?.geometry}
+            height={200}
+          />
+          {route && (
+            <>
+              <p className="text-xs text-muted-light text-center">
+                {(route.distanceM / 1000).toFixed(1)} km · ~{Math.round(route.durationS / 60)} min por ZÉNITH
+              </p>
+              {route.steps[Math.min(stepIdx, route.steps.length - 1)] && (
+                <div className="flex items-center justify-between gap-2 bg-surface-warm border border-outline-warm rounded-zn-md px-3 py-2">
+                  <p className="text-sm font-semibold text-on-surface-warm">
+                    {route.steps[Math.min(stepIdx, route.steps.length - 1)].instruction}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setVoiceOn((v) => !v)}
+                    className="shrink-0 text-xs uppercase font-bold text-primary"
+                  >
+                    {voiceOn ? '🔊 Voz' : '🔇 Voz'}
+                  </button>
+                </div>
+              )}
+            </>
+          )}
 
           <div className="grid grid-cols-2 gap-3">
             <a href={navUrl(target.lat, target.lng, 'google')} target="_blank" rel="noreferrer">

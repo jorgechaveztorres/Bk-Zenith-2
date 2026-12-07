@@ -1,6 +1,12 @@
 /**
- * Prueba de geocode.service.ts (Mapbox) con fetch simulado — no usa red real ni token real.
+ * Prueba de geocode.service.ts (Mapbox) con fetch simulado — no usa red real ni token real,
+ * y tampoco necesita base de datos: el freno de gasto (mapbox-usage.service.ts) se
+ * desactiva aquí a propósito. Esa parte (que si corta de verdad) se prueba aparte,
+ * contra MySQL real, en scripts/test-mapbox-usage-cap-mysql.ts.
  */
+import { setMapboxUsageGate } from '../server/services/mapbox-usage.service';
+setMapboxUsageGate(async () => {}); // sin base de datos en esta prueba: no reserva cupo, no corta.
+
 process.env.MAPBOX_TOKEN = 'fake-token-para-test';
 
 const mockForwardResponse = {
