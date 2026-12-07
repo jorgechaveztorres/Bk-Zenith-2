@@ -147,6 +147,12 @@ router.post('/:rideId/sos/payment-refusal', requireAppRole(['driver']), handle(a
   ride: await RideService.reportPaymentRefusal(req.params.rideId, uid(req), req.body?.comment),
 })));
 
+// ------------------------------------------- SOS del conductor en DELIVERY (Fase 4)
+/** Robo o accidente que pierde/daña el paquete: no cobra nada, queda para que soporte lo revise. */
+router.post('/:rideId/sos/package-incident', requireAppRole(['driver']), handle(async (req) => ({
+  ride: await RideService.reportPackageIncident(req.params.rideId, uid(req), req.body?.emergencyType, req.body?.comment),
+})));
+
 // --------------------------------------------------------- Chat del pedido
 router.get('/:rideId/chat/messages', requireAppRole(['passenger', 'driver']), handle(async (req) =>
   ChatService.list(req.params.rideId, uid(req), false)

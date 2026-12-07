@@ -207,13 +207,19 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
         )}
         {finished.status === 'ENDED_EARLY' && (
           <p className="text-xs text-[#B8860B]">
-            El viaje terminó antes de llegar {
-              finished.endReason === 'EMERGENCY' ? 'por tu emergencia'
-                : finished.endReason === 'BREAKDOWN_NO_TRANSFER' ? 'porque no encontramos otro motorizado a tiempo tras la avería del conductor'
-                : finished.endReason === 'DRIVER_MEDICAL_EMERGENCY' ? 'por una emergencia de salud del conductor'
-                : finished.endReason === 'PASSENGER_PAYMENT_REFUSAL' ? 'por un problema de pago'
-                : 'porque el conductor no pudo regresar por lo que olvidaste'
-            }. Se cobró solo lo recorrido.
+            {finished.endReason === 'PACKAGE_LOST_OR_DAMAGED'
+              ? 'El pedido no pudo completarse: el motorizado reportó un robo o accidente con el paquete. No se cobró nada; soporte lo está revisando contigo.'
+              : finished.endReason === 'PASSENGER_PAYMENT_REFUSAL' && finished.isEntrepreneurDelivery
+              ? 'El cliente final no quiso pagar al recibir el pedido y el motorizado regresó el paquete. Coordina directo con tu cliente; a ZÉNITH no le debe nada por esto.'
+              : <>
+                  El viaje terminó antes de llegar {
+                    finished.endReason === 'EMERGENCY' ? 'por tu emergencia'
+                      : finished.endReason === 'BREAKDOWN_NO_TRANSFER' ? 'porque no encontramos otro motorizado a tiempo tras la avería del conductor'
+                      : finished.endReason === 'DRIVER_MEDICAL_EMERGENCY' ? 'por una emergencia de salud del conductor'
+                      : finished.endReason === 'PASSENGER_PAYMENT_REFUSAL' ? 'por un problema de pago'
+                      : 'porque el conductor no pudo regresar por lo que olvidaste'
+                  }. Se cobró solo lo recorrido.
+                </>}
           </p>
         )}
         {finished.extraStopFee > 0 && (

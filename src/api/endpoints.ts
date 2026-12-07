@@ -135,9 +135,12 @@ export const RidesApi = {
   /** SOS conductor en TAXI: emergencia de salud propia — termina el viaje donde esté. */
   driverMedicalEmergency: async (rideId: string, comment?: string) =>
     (await api<{ ride: ApiRide }>('POST', `/rides/${encodeURIComponent(rideId)}/sos/driver-medical-emergency`, { comment })).ride,
-  /** SOS conductor en TAXI: "el pasajero no quiere pagar" — termina el viaje; la deuda queda del pasajero. */
+  /** SOS conductor en TAXI/DELIVERY: "no quiere pagar" — termina el pedido; ver endReason/comentario para a quién le queda la deuda. */
   reportPaymentRefusal: async (rideId: string, comment?: string) =>
     (await api<{ ride: ApiRide }>('POST', `/rides/${encodeURIComponent(rideId)}/sos/payment-refusal`, { comment })).ride,
+  /** SOS conductor en DELIVERY (Fase 4): robo o accidente que pierde/daña el paquete — no cobra nada, soporte lo revisa. */
+  reportPackageIncident: async (rideId: string, emergencyType: 'ROBO_ASALTO' | 'ACCIDENTE', comment?: string) =>
+    (await api<{ ride: ApiRide }>('POST', `/rides/${encodeURIComponent(rideId)}/sos/package-incident`, { emergencyType, comment })).ride,
   /** Pedido ya recogido (IN_PROGRESS): no se cancela directo, se pide revisión a soporte. */
   requestCancellationReview: async (rideId: string, reason?: string) =>
     (await api<{ request: ApiCancellationRequest }>('POST', `/rides/${encodeURIComponent(rideId)}/request-cancellation-review`, { reason })).request,

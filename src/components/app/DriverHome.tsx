@@ -234,7 +234,10 @@ export default function DriverHome({ user }: { user: ApiUser }) {
   });
 
   const noShow = () => ride && act(async () => {
-    if (!window.confirm('¿El cliente no salió? Esto cancela el pedido y se te compensa.')) return;
+    const msg = ride.isEntrepreneurDelivery
+      ? '¿El emprendedor no te entregó el paquete? Esto cierra el pedido, sin penalidad para ti, y se te compensa.'
+      : '¿El cliente no salió? Esto cancela el pedido y se te compensa.';
+    if (!window.confirm(msg)) return;
     await RidesApi.reportNoShow(ride.id);
     setRide(null);
   });
@@ -265,7 +268,12 @@ export default function DriverHome({ user }: { user: ApiUser }) {
           <p className="text-xs text-[#B8860B]">
             {done.endReason === 'BREAKDOWN_NO_TRANSFER' ? 'No encontramos otro motorizado a tiempo tras tu avería. Se te pagó lo recorrido hasta ahí.'
               : done.endReason === 'DRIVER_MEDICAL_EMERGENCY' ? 'Se registró tu emergencia de salud. Se te pagó lo recorrido hasta ahí.'
-              : done.endReason === 'PASSENGER_PAYMENT_REFUSAL' ? 'Se registró que el pasajero no quiso pagar. ZÉNITH te compensó lo recorrido y la deuda queda a cargo del pasajero.'
+              : done.endReason === 'PACKAGE_LOST_OR_DAMAGED' ? 'Se registró el robo/accidente con el paquete. No se cobra comisión por este pedido; soporte lo revisa con el emprendedor y el cliente.'
+              : done.endReason === 'PASSENGER_PAYMENT_REFUSAL' ? (
+                  done.isEntrepreneurDelivery
+                    ? 'El cliente no quiso pagar: regresaste el paquete. Igual te pagamos el reparto; esa deuda es del cliente con el emprendedor, no tuya.'
+                    : 'Se registró que el pasajero no quiso pagar. ZÉNITH te compensó lo recorrido y la deuda queda a cargo del pasajero.'
+                )
               : 'El viaje terminó antes de llegar al destino. Se te pagó lo recorrido.'}
           </p>
         )}
@@ -322,9 +330,11 @@ export default function DriverHome({ user }: { user: ApiUser }) {
               <EvidenceUpload rideId={ride.id} stage="PICKUP" label="Foto del recojo" />
               <PrimaryButton busy={busy} onClick={verify}>Validar código e iniciar</PrimaryButton>
               <div className="pt-1 space-y-2 border-t border-outline">
-                <p className="text-[10px] uppercase text-muted-light">¿El cliente no sale? Sube una foto del lugar y márcalo</p>
-                <EvidenceUpload rideId={ride.id} stage="INCIDENT" label="Foto de evidencia (cliente no sale)" />
-                <GhostButton disabled={busy} onClick={noShow}>Cliente no salió</GhostButton>
+                <p className="text-[10px] uppercase text-muted-light">
+                  {ride.isEntrepreneurDelivery ? '¿El emprendedor no te entregó el paquete? Sube una foto del lugar y márcalo' : '¿El cliente no sale? Sube una foto del lugar y márcalo'}
+                </p>
+                <EvidenceUpload rideId={ride.id} stage="INCIDENT" label={ride.isEntrepreneurDelivery ? 'Foto de evidencia (emprendedor no entregó)' : 'Foto de evidencia (cliente no sale)'} />
+                <GhostButton disabled={busy} onClick={noShow}>{ride.isEntrepreneurDelivery ? 'Emprendedor no entregó' : 'Cliente no salió'}</GhostButton>
               </div>
             </div>
           )}

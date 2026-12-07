@@ -17,6 +17,7 @@ import { useRealtime, usePolling } from '../../api/hooks';
 import { currentFix } from '../../api/gps';
 import type { ApiChatMessage, EmergencyType, OrderType, ApiRideStatus } from '../../api/types';
 import { GhostButton, ErrorText } from './ui';
+import EvidenceUpload from './EvidenceUpload';
 
 const SOS_TYPES: { key: EmergencyType; label: string }[] = [
   { key: 'ACCIDENTE', label: 'Accidente' },
@@ -60,8 +61,12 @@ export default function RideChatSos({
   const [pressuredSent, setPressuredSent] = useState(false);
   const [paymentRefusalSent, setPaymentRefusalSent] = useState(false);
   const [confirmingPaymentRefusal, setConfirmingPaymentRefusal] = useState(false);
+  const [packageIncidentType, setPackageIncidentType] = useState<'ROBO_ASALTO' | 'ACCIDENTE' | null>(null);
+  const [packageIncidentSent, setPackageIncidentSent] = useState(false);
   const isTaxiPassenger = role === 'passenger' && orderType === 'TAXI';
   const isTaxiDriver = role === 'driver' && orderType === 'TAXI';
+  const isDeliveryDriver = role === 'driver' && orderType === 'DELIVERY';
+  const isDeliveryPassenger = role === 'passenger' && orderType === 'DELIVERY';
 
   const load = useCallback(async () => {
     try {
@@ -214,6 +219,21 @@ export default function RideChatSos({
     }
   };
 
+  const confirmPackageIncident = async () => {
+    if (!packageIncidentType) return;
+    setBusy(true);
+    setError('');
+    try {
+      await RidesApi.reportPackageIncident(rideId, packageIncidentType);
+      setPackageIncidentSent(true);
+      onRideChanged?.();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-2">
       {role === 'driver' && orderType === 'TAXI' && forgotItemStatus === 'PENDING_DRIVER' && (
@@ -336,6 +356,65 @@ export default function RideChatSos({
                 </div>
               </>
             )
+          ) : isDeliveryDriver ? (
+            paymentRefusalSent ? (
+              <div className="flex items-start gap-2 text-on-error-container">
+                <CheckCircle2 size={16} className="shrink-0 mt-0.5" />
+                <p className="text-xs">Pedido cerrado. Regresaste el paquete; esa deuda es del cliente con el emprendedor, no tuya.</p>
+              </div>
+            ) : confirmingPaymentRefusal ? (
+              <div className="space-y-2">
+                <p className="text-xs text-on-error-container">
+                  Esto cierra el pedido ahora mismo: no entregas el paquete, lo regresas. Igual te pagamos el reparto;
+                  la deuda del cobro queda del cliente con el emprendedor, no tuya. ¿Confirmas?
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <GhostButton type="button" disabled={busy} onClick={() => setConfirmingPaymentRefusal(false)}>Cancelar</GhostButton>
+                  <GhostButton type="button" disabled={busy} className="!border-zenith-error/40 !text-zenith-error" onClick={confirmPaymentRefusal}>
+                    Sí, confirmar
+                  </GhostButton>
+                </div>
+              </div>
+            ) : packageIncidentSent ? (
+              <div className="flex items-start gap-2 text-on-error-container">
+                <CheckCircle2 size={16} className="shrink-0 mt-0.5" />
+                <p className="text-xs">Reporte enviado. No se cobra comisión por este pedido; soporte lo revisa con el emprendedor.</p>
+              </div>
+            ) : packageIncidentType ? (
+              <div className="space-y-2">
+                <p className="text-xs text-on-error-container">
+                  Sube una foto del robo/accidente antes de confirmar. No se te cobra comisión por este pedido.
+                </p>
+                <EvidenceUpload rideId={rideId} stage="INCIDENT" label="Foto del robo/accidente" />
+                <div className="grid grid-cols-2 gap-2">
+                  <GhostButton type="button" disabled={busy} onClick={() => setPackageIncidentType(null)}>Cancelar</GhostButton>
+                  <GhostButton type="button" disabled={busy} className="!border-zenith-error/40 !text-zenith-error" onClick={confirmPackageIncident}>
+                    Ya subí la foto, confirmar
+                  </GhostButton>
+                </div>
+              </div>
+            ) : (
+              <>
+                <p className="text-xs text-on-error-container">¿Qué está pasando?</p>
+                <div className="grid grid-cols-1 gap-1.5">
+                  <GhostButton type="button" disabled={busy} className="!border-zenith-error/40 !text-on-error-container !text-xs !py-2.5" onClick={breakdownTransfer}>
+                    Avería / necesito reasignación
+                  </GhostButton>
+                  <GhostButton type="button" disabled={busy} className="!border-zenith-error/40 !text-on-error-container !text-xs !py-2.5" onClick={driverMedicalEmergencyEnd}>
+                    Tengo una emergencia de salud
+                  </GhostButton>
+                  <GhostButton type="button" disabled={busy} className="!border-zenith-error/40 !text-on-error-container !text-xs !py-2.5" onClick={() => setPackageIncidentType('ROBO_ASALTO')}>
+                    Me robaron el paquete
+                  </GhostButton>
+                  <GhostButton type="button" disabled={busy} className="!border-zenith-error/40 !text-on-error-container !text-xs !py-2.5" onClick={() => setPackageIncidentType('ACCIDENTE')}>
+                    Tuve un accidente con el paquete
+                  </GhostButton>
+                  <GhostButton type="button" disabled={busy} className="!border-zenith-error/40 !text-on-error-container !text-xs !py-2.5" onClick={() => setConfirmingPaymentRefusal(true)}>
+                    El cliente no quiere pagar
+                  </GhostButton>
+                </div>
+              </>
+            )
           ) : isTaxiPassenger ? (
             threatMode ? (
               <div className="space-y-2">
@@ -383,6 +462,31 @@ export default function RideChatSos({
                     El conductor me pidió cancelar
                   </button>
                 )}
+              </>
+            )
+          ) : isDeliveryPassenger ? (
+            sosSent ? (
+              <div className="flex items-start gap-2 text-on-error-container">
+                <CheckCircle2 size={16} className="shrink-0 mt-0.5" />
+                <p className="text-xs">Soporte fue notificado con tu ubicación. Te sigue acompañando en vivo.</p>
+              </div>
+            ) : (
+              <>
+                <p className="text-xs text-on-error-container">¿Qué está pasando con tu pedido?</p>
+                <div className="grid grid-cols-1 gap-1.5">
+                  <GhostButton type="button" disabled={busy} className="!border-zenith-error/40 !text-on-error-container !text-xs !py-2.5" onClick={() => reportSos('PROBLEMA_CON_MOTORIZADO')}>
+                    No encuentro a mi repartidor / no contesta
+                  </GhostButton>
+                  <GhostButton type="button" disabled={busy} className="!border-zenith-error/40 !text-on-error-container !text-xs !py-2.5" onClick={() => reportSos('ACCIDENTE')}>
+                    Hubo un accidente
+                  </GhostButton>
+                  <GhostButton type="button" disabled={busy} className="!border-zenith-error/40 !text-on-error-container !text-xs !py-2.5" onClick={() => reportSos('ROBO_ASALTO')}>
+                    Me robaron / intento de robo
+                  </GhostButton>
+                  <GhostButton type="button" disabled={busy} className="!border-zenith-error/40 !text-on-error-container !text-xs !py-2.5" onClick={() => reportSos('OTRO')}>
+                    Otro problema con mi pedido
+                  </GhostButton>
+                </div>
               </>
             )
           ) : sosSent ? (

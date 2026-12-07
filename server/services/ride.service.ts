@@ -144,7 +144,7 @@ export interface RideView {
   cancelReason: string | null;
   cancellationFee: number;
   cancellationFeeReason: 'EN_ROUTE' | 'ARRIVED' | 'NO_SHOW' | null;
-  endReason: 'EMERGENCY' | 'FORGOT_ITEM_DECLINED' | 'BREAKDOWN_NO_TRANSFER' | 'DRIVER_MEDICAL_EMERGENCY' | 'PASSENGER_PAYMENT_REFUSAL' | null;
+  endReason: 'EMERGENCY' | 'FORGOT_ITEM_DECLINED' | 'BREAKDOWN_NO_TRANSFER' | 'DRIVER_MEDICAL_EMERGENCY' | 'PASSENGER_PAYMENT_REFUSAL' | 'PACKAGE_LOST_OR_DAMAGED' | null;
   pausedReason: 'FORGOT_ITEM' | 'BREAKDOWN_TRANSFER' | null;
   forgotItemStatus: 'NONE' | 'PENDING_DRIVER' | 'ACCEPTED' | 'DECLINED';
   extraStopFee: number;
@@ -790,15 +790,21 @@ export class RideService {
 
   private static async endRideEarly(
     conn: PoolConnection, ride: RowDataPacket,
-    reason: 'EMERGENCY' | 'FORGOT_ITEM_DECLINED' | 'BREAKDOWN_NO_TRANSFER' | 'DRIVER_MEDICAL_EMERGENCY' | 'PASSENGER_PAYMENT_REFUSAL',
-    opts: { skipDriverPayout?: boolean } = {}
+    reason: 'EMERGENCY' | 'FORGOT_ITEM_DECLINED' | 'BREAKDOWN_NO_TRANSFER' | 'DRIVER_MEDICAL_EMERGENCY' | 'PASSENGER_PAYMENT_REFUSAL' | 'PACKAGE_LOST_OR_DAMAGED',
+    opts: { skipDriverPayout?: boolean; zeroPrice?: boolean } = {}
   ): Promise<number> {
     const rideId = String(ride.id);
     const driverId = ride.driver_id ? String(ride.driver_id) : null;
-    const { fraction } = RideService.proratedFareSoFar(ride);
-    const taxiMin = await getNumberSetting('taxi_min', 6.00);
-    const protectedPrice = Number(ride.protected_price) + Number(ride.extra_stop_fee || 0);
-    const proratedFare = Math.min(protectedPrice, Math.max(taxiMin, Number((protectedPrice * fraction).toFixed(2))));
+    let proratedFare = 0;
+    // zeroPrice: pérdida total (paquete robado/dañado) — no se prorratea nada, el
+    // pedido no genera cobro ni compensación, queda en S/ 0.00 a la espera de que
+    // soporte lo revise con el emprendedor.
+    if (!opts.zeroPrice) {
+      const { fraction } = RideService.proratedFareSoFar(ride);
+      const taxiMin = await getNumberSetting('taxi_min', 6.00);
+      const protectedPrice = Number(ride.protected_price) + Number(ride.extra_stop_fee || 0);
+      proratedFare = Math.min(protectedPrice, Math.max(taxiMin, Number((protectedPrice * fraction).toFixed(2))));
+    }
 
     await conn.execute(
       `UPDATE rides SET status = 'ENDED_EARLY', end_reason = ?, paused_at = NULL, paused_reason = NULL,
@@ -809,7 +815,7 @@ export class RideService {
       await conn.execute(`UPDATE drivers_online SET status = 'AVAILABLE', current_ride_id = NULL WHERE driver_id = ?`, [driverId]);
       // En "pasajero no quiere pagar" el conductor cobra igual: la deuda queda del
       // lado del pasajero (pending_debt), nunca se le descuenta al conductor.
-      if (!opts.skipDriverPayout) {
+      if (!opts.skipDriverPayout && !opts.zeroPrice) {
         await WalletService.chargeRideCommission(conn, rideId, driverId, proratedFare, String(ride.order_type));
       }
     }
@@ -941,7 +947,7 @@ export class RideService {
   static async requestBreakdownTransfer(rideId: string, driverId: string): Promise<RideView> {
     const view = await withTransaction(async (conn) => {
       const ride = await lockRide(conn, rideId);
-      if (String(ride.order_type) !== 'TAXI') throw new HttpError(400, 'Esta opción es solo para viajes TAXI.');
+      if (!['TAXI', 'DELIVERY'].includes(String(ride.order_type))) throw new HttpError(400, 'Esta opción es solo para viajes TAXI o pedidos DELIVERY.');
       if (ride.driver_id !== driverId) throw new HttpError(403, 'Este pedido no es tuyo.');
       if (ride.status !== 'IN_PROGRESS') throw new HttpError(400, 'Solo puedes hacer esto con el viaje en curso.');
 
@@ -971,12 +977,15 @@ export class RideService {
       );
       await conn.execute(`UPDATE drivers_online SET status = 'OFFLINE', current_ride_id = NULL WHERE driver_id = ?`, [driverId]);
       if (leg1Fare > 0) {
-        await WalletService.chargeRideCommission(conn, rideId, driverId, leg1Fare, 'TAXI');
+        await WalletService.chargeRideCommission(conn, rideId, driverId, leg1Fare, String(ride.order_type));
       }
+      const breakdownMsg = String(ride.order_type) === 'DELIVERY'
+        ? 'Tu motorizado tuvo un problema mecánico y no puede continuar. Estamos buscando otro para seguir con tu pedido, sin costo adicional.'
+        : 'Tu conductor tuvo un problema mecánico y no puede continuar. Estamos buscando otro motorizado para seguir tu viaje, sin costo adicional.';
       await conn.execute(
         `INSERT INTO chat_messages (ride_id, sender_id, sender_name, sender_role, message)
-         VALUES (?, 'system', 'ZÉNITH', 'SYSTEM', 'Tu conductor tuvo un problema mecánico y no puede continuar. Estamos buscando otro motorizado para seguir tu viaje, sin costo adicional.')`,
-        [rideId]
+         VALUES (?, 'system', 'ZÉNITH', 'SYSTEM', ?)`,
+        [rideId, breakdownMsg]
       );
       await event(conn, rideId, 'MOTORIZADO', driverId, 'RIDE_BREAKDOWN_TRANSFER_REQUESTED');
       const [rows] = await conn.query<RowDataPacket[]>('SELECT * FROM rides WHERE id = ?', [rideId]);
@@ -997,7 +1006,7 @@ export class RideService {
   static async driverMedicalEmergencyEnd(rideId: string, driverId: string, comment: unknown): Promise<RideView> {
     const view = await withTransaction(async (conn) => {
       const ride = await lockRide(conn, rideId);
-      if (String(ride.order_type) !== 'TAXI') throw new HttpError(400, 'Esta opción es solo para viajes TAXI.');
+      if (!['TAXI', 'DELIVERY'].includes(String(ride.order_type))) throw new HttpError(400, 'Esta opción es solo para viajes TAXI o pedidos DELIVERY.');
       if (ride.driver_id !== driverId) throw new HttpError(403, 'Este pedido no es tuyo.');
       if (ride.status !== 'IN_PROGRESS') throw new HttpError(400, 'Solo puedes hacer esto con el viaje en curso.');
 
@@ -1025,27 +1034,77 @@ export class RideService {
   static async reportPaymentRefusal(rideId: string, driverId: string, comment: unknown): Promise<RideView> {
     const view = await withTransaction(async (conn) => {
       const ride = await lockRide(conn, rideId);
-      if (String(ride.order_type) !== 'TAXI') throw new HttpError(400, 'Esta opción es solo para viajes TAXI.');
+      if (!['TAXI', 'DELIVERY'].includes(String(ride.order_type))) throw new HttpError(400, 'Esta opción es solo para viajes TAXI o pedidos DELIVERY.');
       if (ride.driver_id !== driverId) throw new HttpError(403, 'Este pedido no es tuyo.');
       if (ride.status !== 'IN_PROGRESS') throw new HttpError(400, 'Solo puedes hacer esto con el viaje en curso.');
       const passengerId = String(ride.passenger_id);
+      // En Envío Emprendedor, el "passenger_id" del pedido es el EMPRENDEDOR (dueño de
+      // la cuenta que pidió el envío), no quien recibe el paquete en la puerta — ese
+      // receptor normalmente ni siquiera tiene cuenta ZÉNITH. La deuda por el producto
+      // no cobrado es del receptor con el emprendedor, nunca de la cuenta del
+      // emprendedor ni del motorizado: no se le carga pending_debt a nadie aquí, solo
+      // se deja el reporte para que soporte coordine con el emprendedor.
+      const isEntrepreneur = String(ride.order_type) === 'DELIVERY' && ride.is_entrepreneur_delivery === 1;
 
       const proratedFare = await RideService.endRideEarly(conn, ride, 'PASSENGER_PAYMENT_REFUSAL', { skipDriverPayout: true });
-      await WalletService.compensateDriver(conn, driverId, rideId, proratedFare, 'Pasajero no pagó — compensación ZÉNITH');
+      await WalletService.compensateDriver(
+        conn, driverId, rideId, proratedFare,
+        isEntrepreneur ? 'Cliente no pagó al emprendedor — compensación ZÉNITH por el reparto' : 'Pasajero no pagó — compensación ZÉNITH'
+      );
       await conn.execute(
         `INSERT INTO driver_payment_refusal_reports (id, driver_id, passenger_id, ride_id, amount) VALUES (?, ?, ?, ?, ?)`,
-        [crypto.randomUUID(), driverId, passengerId, rideId, proratedFare]
+        [crypto.randomUUID(), driverId, passengerId, rideId, isEntrepreneur ? 0 : proratedFare]
       );
-      await conn.execute(
-        `UPDATE users SET pending_debt = pending_debt + ?, pending_debt_reason = ? WHERE id = ?`,
-        [proratedFare, `No pagó el pedido #${rideId.slice(0, 8)} (S/ ${proratedFare.toFixed(2)})`, passengerId]
-      );
+      if (!isEntrepreneur) {
+        await conn.execute(
+          `UPDATE users SET pending_debt = pending_debt + ?, pending_debt_reason = ? WHERE id = ?`,
+          [proratedFare, `No pagó el pedido #${rideId.slice(0, 8)} (S/ ${proratedFare.toFixed(2)})`, passengerId]
+        );
+      }
       await conn.execute(
         `INSERT INTO emergency_events (ride_id, user_id, user_role, emergency_type, lat, lng, comment)
          VALUES (?, ?, 'MOTORIZADO', 'PROBLEMA_CON_CLIENTE', ?, ?, ?)`,
-        [rideId, driverId, Number(ride.driver_lat ?? ride.origin_lat), Number(ride.driver_lng ?? ride.origin_lng), cleanText(comment, 500) ?? `Se negó a pagar S/ ${proratedFare.toFixed(2)}`]
+        [rideId, driverId, Number(ride.driver_lat ?? ride.origin_lat), Number(ride.driver_lng ?? ride.origin_lng),
+          cleanText(comment, 500) ?? (isEntrepreneur ? 'El receptor no quiso pagar el pedido del emprendedor (QR); el motorizado regresó el paquete.' : `Se negó a pagar S/ ${proratedFare.toFixed(2)}`)]
       );
       await event(conn, rideId, 'MOTORIZADO', driverId, 'PASSENGER_PAYMENT_REFUSAL_REPORTED');
+      const [rows] = await conn.query<RowDataPacket[]>('SELECT * FROM rides WHERE id = ?', [rideId]);
+      return toRideView(rows[0]);
+    });
+    notify(rideNotices(view));
+    return view;
+  }
+
+  /**
+   * El conductor (DELIVERY, pedido en curso) reporta que le robaron el paquete o
+   * tuvo un accidente que lo perdió/dañó. A diferencia de la avería del vehículo,
+   * aquí el PRODUCTO se pierde: el pedido no cobra nada (ni comisión ni
+   * compensación) y queda abierto para que soporte lo revise con el emprendedor y
+   * el cliente antes de resolverlo — no es una cancelación por gusto del
+   * motorizado. Exige una foto de evidencia ya subida (categoría "Incidente").
+   */
+  static async reportPackageIncident(
+    rideId: string, driverId: string, emergencyType: 'ROBO_ASALTO' | 'ACCIDENTE', comment: unknown
+  ): Promise<RideView> {
+    const view = await withTransaction(async (conn) => {
+      const ride = await lockRide(conn, rideId);
+      if (String(ride.order_type) !== 'DELIVERY') throw new HttpError(400, 'Esta opción es solo para pedidos DELIVERY.');
+      if (ride.driver_id !== driverId) throw new HttpError(403, 'Este pedido no es tuyo.');
+      if (ride.status !== 'IN_PROGRESS') throw new HttpError(400, 'Solo puedes hacer esto con el pedido en curso.');
+      if (emergencyType !== 'ROBO_ASALTO' && emergencyType !== 'ACCIDENTE') throw new HttpError(400, 'Tipo inválido.');
+
+      const [evid] = await conn.query<RowDataPacket[]>(
+        `SELECT id FROM ride_evidence WHERE ride_id = ? AND uploaded_by = ? AND stage = 'INCIDENT' LIMIT 1`, [rideId, driverId]
+      );
+      if (!evid[0]) throw new HttpError(400, 'Sube primero una foto de evidencia (categoría "Incidente").');
+
+      await RideService.endRideEarly(conn, ride, 'PACKAGE_LOST_OR_DAMAGED', { skipDriverPayout: true, zeroPrice: true });
+      await conn.execute(
+        `INSERT INTO emergency_events (ride_id, user_id, user_role, emergency_type, lat, lng, comment)
+         VALUES (?, ?, 'MOTORIZADO', ?, ?, ?, ?)`,
+        [rideId, driverId, emergencyType, Number(ride.driver_lat ?? ride.origin_lat), Number(ride.driver_lng ?? ride.origin_lng), cleanText(comment, 500) ?? null]
+      );
+      await event(conn, rideId, 'MOTORIZADO', driverId, 'RIDE_ENDED_PACKAGE_INCIDENT', emergencyType);
       const [rows] = await conn.query<RowDataPacket[]>('SELECT * FROM rides WHERE id = ?', [rideId]);
       return toRideView(rows[0]);
     });
