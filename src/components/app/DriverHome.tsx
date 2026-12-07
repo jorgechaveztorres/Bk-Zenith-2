@@ -15,6 +15,7 @@ import RideChatSos from './RideChatSos';
 import WaitTimer from './WaitTimer';
 import DestinationChangePanel from './DestinationChangePanel';
 import EvidenceUpload from './EvidenceUpload';
+import EntrepreneurPaymentPanel from './EntrepreneurPaymentPanel';
 
 const PRESENCE_EVERY_MS = 15_000;
 
@@ -297,6 +298,9 @@ export default function DriverHome({ user }: { user: ApiUser }) {
           )}
           {ride.status === 'IN_PROGRESS' && (
             <div className="space-y-3">
+              {ride.isEntrepreneurDelivery && (
+                <EntrepreneurPaymentPanel ride={ride} onUpdate={setRide} />
+              )}
               <EvidenceUpload rideId={ride.id} stage="DELIVERY" label="Foto de la entrega" />
               <p className="text-xs text-muted-light">Pide al cliente su código de entrega (distinto del de recojo) para finalizar.</p>
               <input
@@ -306,7 +310,11 @@ export default function DriverHome({ user }: { user: ApiUser }) {
                 placeholder="• • • •"
                 className="w-full text-center text-3xl tracking-[0.6em] bg-surface-warm border border-outline-warm rounded-zn-md py-3 outline-none focus:border-primary text-on-surface-warm"
               />
-              <PrimaryButton busy={busy} onClick={verifyDelivery}>Validar código y finalizar</PrimaryButton>
+              {ride.isEntrepreneurDelivery && ride.entrepreneurPaymentStatus !== 'confirmed' ? (
+                <p className="text-xs text-muted-light text-center">Falta que confirmen el pago del Envío Emprendedor arriba para poder finalizar.</p>
+              ) : (
+                <PrimaryButton busy={busy} onClick={verifyDelivery}>Validar código y finalizar</PrimaryButton>
+              )}
               {cxRequested ? (
                 <p className="text-xs uppercase text-[#B8860B] text-center">Solicitud enviada a soporte, en revisión</p>
               ) : (

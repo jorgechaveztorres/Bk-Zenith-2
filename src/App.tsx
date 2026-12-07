@@ -21,9 +21,12 @@ import DriverTips from './components/app/DriverTips';
 import PassengerReputation from './components/app/PassengerReputation';
 import EntrepreneurProfile from './components/app/EntrepreneurProfile';
 import MyRoutes from './components/app/MyRoutes';
+import AccountStatusOverlay from './components/app/AccountStatusOverlay';
+import DriverSafety from './components/app/DriverSafety';
+import MyDisputes from './components/app/MyDisputes';
 import { enablePushNotifications, disablePushNotifications } from './push';
 
-type View = 'home' | 'restaurant' | 'admin' | 'wallet' | 'documents' | 'history' | 'rewards' | 'tips' | 'reputation' | 'entrepreneur' | 'routes';
+type View = 'home' | 'restaurant' | 'admin' | 'wallet' | 'documents' | 'history' | 'rewards' | 'tips' | 'reputation' | 'entrepreneur' | 'routes' | 'safety' | 'disputes';
 
 export default function App() {
   const [user, setUser] = useState<ApiUser | null>(getSessionUser());
@@ -121,6 +124,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-primary text-on-primary font-sans overflow-x-hidden flex flex-col">
+      {isDriver && <AccountStatusOverlay />}
       <header className="sticky top-0 z-[1000] bg-primary/95 backdrop-blur-xl border-b border-primary-soft">
         <div className="max-w-xl mx-auto px-5 h-16 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
@@ -170,6 +174,16 @@ export default function App() {
                   <span className="material-symbols-outlined text-[20px]" aria-hidden="true">volunteer_activism</span>
                 </button>
               )}
+              {isDriver && (
+                <button
+                  onClick={() => setView((v) => (v === 'safety' ? 'home' : 'safety'))}
+                  className={`zn-btn-icon ${view === 'safety' ? 'bg-secondary text-on-secondary' : ''}`}
+                  aria-label="Denuncias en mi contra"
+                  title="Denuncias en mi contra"
+                >
+                  <span className="material-symbols-outlined text-[20px]" aria-hidden="true">gpp_maybe</span>
+                </button>
+              )}
               {!isDriver && (
                 <button
                   onClick={() => setView((v) => (v === 'reputation' ? 'home' : 'reputation'))}
@@ -188,6 +202,16 @@ export default function App() {
                   title="Mi QR de cobro (Envío Emprendedor)"
                 >
                   <span className="material-symbols-outlined text-[20px]" aria-hidden="true">storefront</span>
+                </button>
+              )}
+              {!isDriver && (
+                <button
+                  onClick={() => setView((v) => (v === 'disputes' ? 'home' : 'disputes'))}
+                  className={`zn-btn-icon ${view === 'disputes' ? 'bg-secondary text-on-secondary' : ''}`}
+                  aria-label="Mis reclamos"
+                  title="Mis reclamos"
+                >
+                  <span className="material-symbols-outlined text-[20px]" aria-hidden="true">gavel</span>
                 </button>
               )}
               {user.isAdmin && (
@@ -238,10 +262,14 @@ export default function App() {
               <DriverRewards />
             ) : view === 'tips' && isDriver ? (
               <DriverTips />
+            ) : view === 'safety' && isDriver ? (
+              <DriverSafety />
             ) : view === 'reputation' && !isDriver ? (
               <PassengerReputation />
             ) : view === 'entrepreneur' && !isDriver ? (
               <EntrepreneurProfile />
+            ) : view === 'disputes' && !isDriver ? (
+              <MyDisputes />
             ) : view === 'routes' ? (
               <MyRoutes isDriver={isDriver} />
             ) : isDriver ? (

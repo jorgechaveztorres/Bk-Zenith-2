@@ -7,6 +7,7 @@ import type { RowDataPacket } from 'mysql2/promise';
 import { getPool } from '../config/mysql';
 import { HttpError } from './http-error';
 import { clearSettingsCache } from './settings.service';
+import { notify } from '../realtime/bus';
 
 export type DriverReviewStatus = 'PENDING' | 'UNDER_REVIEW' | 'APPROVED' | 'REJECTED' | 'SUSPENDED';
 export type VehicleCategory = 'MOTO' | 'AUTO';
@@ -224,6 +225,7 @@ export class AdminService {
     );
     if ((res as { affectedRows: number }).affectedRows === 0) throw new HttpError(404, 'Motorizado no encontrado.');
     await audit(adminId, 'DRIVER_APPROVED', driverId, {});
+    notify([{ userId: driverId, event: { type: 'account_status', status: 'DRIVER_APPROVED' } }]);
     const [rows] = await pool.query<RowDataPacket[]>(`${SELECT} WHERE p.user_id = ?`, [driverId]);
     return toView(rows[0]);
   }
@@ -238,6 +240,7 @@ export class AdminService {
     );
     if ((res as { affectedRows: number }).affectedRows === 0) throw new HttpError(404, 'Motorizado no encontrado.');
     await audit(adminId, 'DRIVER_REJECTED', driverId, { reason: cleanReason });
+    notify([{ userId: driverId, event: { type: 'account_status', status: 'DRIVER_REJECTED' } }]);
     const [rows] = await pool.query<RowDataPacket[]>(`${SELECT} WHERE p.user_id = ?`, [driverId]);
     return toView(rows[0]);
   }

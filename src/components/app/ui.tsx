@@ -1,4 +1,5 @@
 import React from 'react';
+import { Banknote } from 'lucide-react';
 import type { ApiRideStatus } from '../../api/types';
 
 export const soles = (n: number) => `S/ ${n.toFixed(2)}`;
@@ -19,6 +20,30 @@ export const PAYMENT_LABEL: Record<string, string> = {
   yape: 'Yape',
   plin: 'Plin',
 };
+
+/**
+ * Insignia visual de cada medio de pago. No usamos los logos reales de Yape/Plin
+ * (son marcas registradas de terceros); en su lugar, un color + inicial reconocibles
+ * para que se distingan de un vistazo, igual que pide el dueño ("que se vean los iconos").
+ */
+const PAYMENT_BADGE: Record<string, { bg: string; fg: string; letter?: string }> = {
+  cash: { bg: '#1E7A4A', fg: '#FFFFFF' },
+  yape: { bg: '#5B2A86', fg: '#FFFFFF', letter: 'Y' },
+  plin: { bg: '#00B4CC', fg: '#003B45', letter: 'P' },
+};
+
+export function PaymentMethodIcon({ method, size = 22 }: { method: string; size?: number }) {
+  const badge = PAYMENT_BADGE[method] ?? { bg: '#6B7280', fg: '#FFFFFF' };
+  return (
+    <span
+      className="inline-flex items-center justify-center rounded-full shrink-0 font-black"
+      style={{ width: size, height: size, backgroundColor: badge.bg, color: badge.fg, fontSize: size * 0.55 }}
+      aria-hidden="true"
+    >
+      {badge.letter ?? <Banknote size={size * 0.6} />}
+    </span>
+  );
+}
 
 export function Card({ children, className = '' }: { children: React.ReactNode; className?: string }) {
   return <div className={`zn-card flex flex-col gap-4 ${className}`}>{children}</div>;

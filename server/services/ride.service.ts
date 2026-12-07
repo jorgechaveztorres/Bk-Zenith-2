@@ -9,7 +9,7 @@
 import crypto from 'crypto';
 import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { getPool, withTransaction } from '../config/mysql';
-import { verifyQuoteSignature, ServerQuoteResult } from './pricing.service';
+import { verifyQuoteSignature, ServerQuoteResult, getGeodesicDistance } from './pricing.service';
 import { resolveCityFromCoordinates } from './geo.service';
 import { DispatchService } from './dispatch.service';
 import { getNumberSetting } from './settings.service';
@@ -17,6 +17,29 @@ import { WalletService } from './wallet.service';
 import { DriverRewardsService } from './driver-rewards.service';
 import { HttpError } from './http-error';
 import { notify, PendingNotice } from '../realtime/bus';
+
+/**
+ * Candado GPS: el motorizado no puede marcar "llegué" ni cerrar la entrega si su
+ * última ubicación conocida está a más de este radio del punto correspondiente.
+ */
+const GEOFENCE_RADIUS_KM = 0.15;
+
+const assertWithinGeofence = (
+  ride: RowDataPacket,
+  point: { lat: number; lng: number },
+  errorLabel: string
+): void => {
+  const driverLat = ride.driver_lat === null || ride.driver_lat === undefined ? null : Number(ride.driver_lat);
+  const driverLng = ride.driver_lng === null || ride.driver_lng === undefined ? null : Number(ride.driver_lng);
+  if (driverLat === null || driverLng === null || Number.isNaN(driverLat) || Number.isNaN(driverLng)) {
+    throw new HttpError(400, `No tenemos tu ubicación GPS. Activa el GPS y espera unos segundos antes de confirmar ${errorLabel}.`);
+  }
+  const distanceKm = getGeodesicDistance(driverLat, driverLng, point.lat, point.lng);
+  if (distanceKm > GEOFENCE_RADIUS_KM) {
+    const meters = Math.round(distanceKm * 1000);
+    throw new HttpError(400, `Estás a ${meters} m de ${errorLabel}. Acércate a menos de 150 m para confirmar.`);
+  }
+};
 
 /** Aviso "el pedido cambió" para el cliente y el motorizado asignado. */
 const rideNotices = (v: RideView): PendingNotice[] => {
@@ -454,6 +477,9 @@ export class RideService {
           ? 'Para iniciar el viaje debes ingresar el código del cliente.'
           : `No se puede pasar de ${ride.status} a ${next}.`);
       }
+      if (next === 'WAITING_FOR_OTP') {
+        assertWithinGeofence(ride, { lat: Number(ride.origin_lat), lng: Number(ride.origin_lng) }, 'el punto de recojo');
+      }
       const extra: Record<string, string> = {
         DRIVER_ARRIVING: ", transit_status = 'TO_PICKUP'",
         WAITING_FOR_OTP: ", transit_status = 'AT_PICKUP', pickup_arrived_at = NOW(3)",
@@ -515,6 +541,7 @@ export class RideService {
       if (Number(ride.delivery_otp_attempts) >= OTP_MAX_ATTEMPTS) {
         throw new HttpError(429, 'Código de entrega bloqueado por intentos. Contacta a soporte.');
       }
+      assertWithinGeofence(ride, { lat: Number(ride.destination_lat), lng: Number(ride.destination_lng) }, 'el destino');
 
       const given = typeof code === 'string' ? code.trim() : '';
       const ok = /^\d{4}$/.test(given) &&

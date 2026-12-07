@@ -569,7 +569,9 @@ export type RealtimeEvent =
   | { type: 'ride'; rideId: string; status: string }
   | { type: 'ride.location'; rideId: string; lat: number; lng: number; heading: number | null }
   | { type: 'chat'; rideId: string }
-  | { type: 'destination_change'; rideId: string };
+  | { type: 'destination_change'; rideId: string }
+  | { type: 'account_status'; status: 'DRIVER_APPROVED' | 'DRIVER_REJECTED' }
+  | { type: 'ride.proximity'; rideId: string; leg: 'PICKUP' | 'DESTINATION'; meters: 1000 | 500 | 100 };
 
 // --------------------------------------------- Evidencia fotográfica (Bloque A)
 export type EvidenceStage = 'PICKUP' | 'DELIVERY' | 'INCIDENT' | 'CUSTODY' | 'RETURN';

@@ -108,6 +108,16 @@ const describe = (event: RealtimeEvent): { title: string; body: string } | null 
       return { title: 'Nuevo mensaje', body: 'Tienes un mensaje nuevo en tu pedido.' };
     case 'sos':
       return { title: 'Alerta SOS', body: 'Se reportó una emergencia. Revisa el panel de soporte.' };
+    case 'account_status': {
+      if (event.status === 'DRIVER_APPROVED') {
+        return { title: 'ZÉNITH', body: 'Tus documentos fueron aprobados. Ya puedes recibir pedidos.' };
+      }
+      return { title: 'ZÉNITH', body: 'Revisamos tus documentos: necesitas corregir algo. Revisa el detalle en la app.' };
+    }
+    case 'ride.proximity': {
+      const place = event.leg === 'PICKUP' ? 'al punto de recojo' : 'a tu destino';
+      return { title: 'ZÉNITH', body: `El motorizado está a ${event.meters} m ${place}.` };
+    }
     case 'wait_escalation':
       return { title: 'Espera vencida', body: 'Un cliente lleva demasiado tiempo esperando. Revisa el panel de soporte.' };
     case 'scheduled_no_driver':

@@ -11,6 +11,30 @@ import type {
   ApiSafetyIncident, ApiDriverRestriction, ApiDestinationChange, ApiDispute, ApiDisputeAppeal, ApiRouteDeviationAlert, IncidentStatus,
 } from '../../api/types';
 import { Card, PrimaryButton, GhostButton, ErrorText, Row } from './ui';
+import EvidenceGallery from './EvidenceGallery';
+
+/** Antes esto era un <pre>{JSON.stringify(...)}</pre> ilegible; ahora se ve de verdad, fotos incluidas. */
+function InvestigationPanel({ data }: { data: Record<string, unknown> }) {
+  const ride = (data.ride as Record<string, unknown> | null) || null;
+  const evidence = (data.evidence as { id: string; stage: string; created_at?: string }[] | undefined) || [];
+  return (
+    <div className="space-y-2 bg-surface-warm rounded-zn-sm p-3">
+      {ride && (
+        <>
+          <Row label="Estado del pedido" value={String(ride.status ?? '—')} />
+          <Row label="Código recojo validado" value={ride.otp_verified ? 'Sí' : 'No'} />
+          <Row label="Código entrega validado" value={ride.delivery_otp_verified ? 'Sí' : 'No'} />
+        </>
+      )}
+      <Row label="Mensajes de chat" value={String(data.chatMessageCount ?? 0)} />
+      <Row label="Eventos SOS" value={String(data.sosEventCount ?? 0)} />
+      <div>
+        <p className="text-[10px] uppercase text-muted-light mb-1">Fotos de evidencia ({evidence.length})</p>
+        <EvidenceGallery items={evidence.map((e) => ({ id: e.id, stage: e.stage, createdAt: e.created_at }))} />
+      </div>
+    </div>
+  );
+}
 
 type SubTab = 'safety' | 'destination' | 'disputes' | 'routes';
 
@@ -23,6 +47,8 @@ function AdminSafety() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [note, setNote] = useState<Record<string, string>>({});
   const [hours, setHours] = useState<Record<string, string>>({});
+  const [restrictionsOpen, setRestrictionsOpen] = useState<Record<string, boolean>>({});
+  const [extendHours, setExtendHours] = useState<Record<string, string>>({});
 
   const load = useCallback(async (s: IncidentStatus) => {
     setLoading(true); setError('');
@@ -32,6 +58,43 @@ function AdminSafety() {
   }, []);
 
   useEffect(() => { void load(status); }, [status, load]);
+
+  const toggleRestrictions = (driverId: string) => {
+    const willOpen = !restrictionsOpen[driverId];
+    setRestrictionsOpen((o) => ({ ...o, [driverId]: willOpen }));
+    if (willOpen) {
+      AdminApi.driverRestrictions(driverId)
+        .then((list) => setRestrictions((r) => ({ ...r, [driverId]: list })))
+        .catch((err) => setError(errorMessage(err)));
+    }
+  };
+
+  const liftRestriction = (driverId: string, restrictionId: string) => {
+    setBusyId(restrictionId); setError('');
+    AdminApi.liftRestriction(restrictionId)
+      .then(() => AdminApi.driverRestrictions(driverId))
+      .then((list) => setRestrictions((r) => ({ ...r, [driverId]: list })))
+      .catch((err) => setError(errorMessage(err)))
+      .finally(() => setBusyId(null));
+  };
+
+  const extendRestriction = (driverId: string, restrictionId: string) => {
+    const extraHours = Number(extendHours[restrictionId]);
+    if (!Number.isFinite(extraHours) || extraHours <= 0) { setError('Ingresa las horas a extender.'); return; }
+    const reason = note[restrictionId]?.trim();
+    if (!reason) { setError('Escribe el motivo de la extensión antes de confirmar.'); return; }
+    setBusyId(restrictionId); setError('');
+    AdminApi.extendRestriction(restrictionId, extraHours, reason)
+      .then(() => AdminApi.driverRestrictions(driverId))
+      .then((list) => setRestrictions((r) => ({ ...r, [driverId]: list })))
+      .catch((err) => setError(errorMessage(err)))
+      .finally(() => setBusyId(null));
+  };
+
+  const liftSuspension = (driverId: string) => {
+    setBusyId(driverId); setError('');
+    AdminApi.liftDriverSuspension(driverId).then(() => load(status)).catch((err) => setError(errorMessage(err))).finally(() => setBusyId(null));
+  };
 
   const decide = (id: string, decision: IncidentStatus, driverId: string, withRestriction: boolean, withSuspension: boolean) => {
     setBusyId(id); setError('');
@@ -98,6 +161,47 @@ function AdminSafety() {
                   </GhostButton>
                 </div>
               )}
+              <div className="pt-1 space-y-2">
+                <GhostButton onClick={() => toggleRestrictions(i.driverId)}>
+                  <Clock3 size={14} />{restrictionsOpen[i.driverId] ? 'Ocultar restricciones' : 'Ver restricciones de este motorizado'}
+                </GhostButton>
+                {restrictionsOpen[i.driverId] && (
+                  <div className="space-y-2">
+                    {(restrictions[i.driverId] || []).length === 0 ? (
+                      <p className="text-xs text-muted-light">Sin restricciones registradas.</p>
+                    ) : (
+                      (restrictions[i.driverId] || []).map((r) => (
+                        <div key={r.id} className="bg-surface-warm rounded-zn-sm p-2 space-y-1">
+                          <Row label="Motivo" value={r.reason} />
+                          <Row label="Vence" value={new Date(r.endsAt).toLocaleString('es-PE')} />
+                          <Row label="Estado" value={!r.active ? 'Levantada/vencida' : r.liftedAt ? 'Levantada' : 'Activa'} />
+                          {r.active && !r.liftedAt && (
+                            <>
+                              <GhostButton busy={busyId === r.id} onClick={() => liftRestriction(i.driverId, r.id)}>
+                                <Check size={14} />Levantar restricción ahora
+                              </GhostButton>
+                              <div className="grid grid-cols-2 gap-2">
+                                <input className="bg-surface border border-outline-warm rounded-zn-md px-2 py-1 text-xs outline-none text-on-surface-warm"
+                                  placeholder="Horas a extender" value={extendHours[r.id] || ''}
+                                  onChange={(e) => setExtendHours((h) => ({ ...h, [r.id]: e.target.value }))} />
+                                <input className="bg-surface border border-outline-warm rounded-zn-md px-2 py-1 text-xs outline-none text-on-surface-warm"
+                                  placeholder="Motivo de extensión" value={note[r.id] || ''} maxLength={500}
+                                  onChange={(e) => setNote((n) => ({ ...n, [r.id]: e.target.value }))} />
+                              </div>
+                              <GhostButton busy={busyId === r.id} onClick={() => extendRestriction(i.driverId, r.id)}>
+                                Extender restricción
+                              </GhostButton>
+                            </>
+                          )}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+                <GhostButton busy={busyId === i.driverId} onClick={() => liftSuspension(i.driverId)}>
+                  Levantar suspensión de este motorizado
+                </GhostButton>
+              </div>
             </Card></div>
           ))}
         </div>
@@ -198,9 +302,7 @@ function AdminDisputes() {
           <p className="text-sm text-on-surface/80">{d.description}</p>
           {d.proposedAdjustment !== null && <Row label="Ajuste propuesto por quien reclama" value={`S/ ${d.proposedAdjustment.toFixed(2)}`} />}
           <GhostButton onClick={() => investigate(d.id)}>Ver expediente (PIN, GPS, evidencia, chat, SOS)</GhostButton>
-          {investigation[d.id] && (
-            <pre className="text-[10px] text-muted-light bg-surface-warm rounded-zn-sm p-2 overflow-x-auto max-h-40">{JSON.stringify(investigation[d.id], null, 1)}</pre>
-          )}
+          {investigation[d.id] && <InvestigationPanel data={investigation[d.id]} />}
           {status === 'OPEN' && (
             <>
               <input className="w-full bg-surface-warm border border-outline-warm rounded-zn-md px-3 py-2 text-sm outline-none text-on-surface-warm"

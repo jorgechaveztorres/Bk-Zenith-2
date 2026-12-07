@@ -9,6 +9,19 @@ import { WalletService } from './wallet.service';
 import { TrackingService } from './tracking.service';
 import { HttpError } from './http-error';
 import { notify, PendingNotice } from '../realtime/bus';
+import { getGeodesicDistance } from './pricing.service';
+
+/** Umbrales de cercanía que se avisan al cliente, de más lejos a más cerca. */
+const PROXIMITY_THRESHOLDS_M = [1000, 500, 100] as const;
+type ProximityMeters = (typeof PROXIMITY_THRESHOLDS_M)[number];
+
+/** El umbral más grande que corresponde avisar ahora (o null si ninguno nuevo). */
+const nextProximityToNotify = (alreadyNotified: number | null, distanceM: number): ProximityMeters | null => {
+  for (const t of PROXIMITY_THRESHOLDS_M) {
+    if (distanceM <= t && (alreadyNotified === null || alreadyNotified > t)) return t;
+  }
+  return null;
+};
 
 export interface OfferView {
   assignmentId: string;
@@ -77,8 +90,34 @@ export class DriverService {
       if (busy && cur[0]?.current_ride_id) {
         const rideId = String(cur[0].current_ride_id);
         await conn.execute('UPDATE rides SET driver_lat = ?, driver_lng = ? WHERE id = ? AND driver_id = ?', [lat, lng, rideId, driverId]);
-        const [pr] = await conn.query<RowDataPacket[]>('SELECT passenger_id FROM rides WHERE id = ?', [rideId]);
-        if (pr[0]) notices.push({ userId: String(pr[0].passenger_id), event: { type: 'ride.location', rideId, lat, lng, heading } });
+        const [pr] = await conn.query<RowDataPacket[]>(
+          `SELECT passenger_id, status, origin_lat, origin_lng, destination_lat, destination_lng,
+                  pickup_proximity_notified_m, destination_proximity_notified_m
+           FROM rides WHERE id = ?`, [rideId]
+        );
+        const r = pr[0];
+        if (r) {
+          notices.push({ userId: String(r.passenger_id), event: { type: 'ride.location', rideId, lat, lng, heading } });
+
+          // Aviso "se está acercando" al cliente: 1 km -> 500 m -> 100 m, una vez cada uno.
+          const leg: 'PICKUP' | 'DESTINATION' | null =
+            r.status === 'DRIVER_ASSIGNED' || r.status === 'DRIVER_ARRIVING' ? 'PICKUP'
+            : r.status === 'IN_PROGRESS' ? 'DESTINATION'
+            : null;
+          if (leg) {
+            const target = leg === 'PICKUP'
+              ? { lat: Number(r.origin_lat), lng: Number(r.origin_lng) }
+              : { lat: Number(r.destination_lat), lng: Number(r.destination_lng) };
+            const notifiedCol = leg === 'PICKUP' ? 'pickup_proximity_notified_m' : 'destination_proximity_notified_m';
+            const alreadyNotified = r[notifiedCol] === null || r[notifiedCol] === undefined ? null : Number(r[notifiedCol]);
+            const distanceM = Math.round(getGeodesicDistance(lat, lng, target.lat, target.lng) * 1000);
+            const toFire = nextProximityToNotify(alreadyNotified, distanceM);
+            if (toFire !== null) {
+              await conn.execute(`UPDATE rides SET ${notifiedCol} = ? WHERE id = ?`, [toFire, rideId]);
+              notices.push({ userId: String(r.passenger_id), event: { type: 'ride.proximity', rideId, leg, meters: toFire } });
+            }
+          }
+        }
         // Alerta (nunca sanción) si se aleja demasiado de la ruta esperada mientras va en camino.
         await TrackingService.checkRouteDeviation(conn, rideId, driverId, lat, lng);
       }

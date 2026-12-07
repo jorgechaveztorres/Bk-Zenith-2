@@ -22,7 +22,9 @@ export type RealtimeEvent =
   | { type: 'zenith-route.offer'; routeId: string }                  // motorizado: tienes una oferta nueva de Ruta ZÉNITH
   | { type: 'zenith-route'; routeId: string; status: string }        // cliente/motorizado: la Ruta ZÉNITH cambió
   | { type: 'tip'; rideId: string; tipId: string; amount: number; passengerName: string } // motorizado: te dejaron propina
-  | { type: 'tip.thanks'; rideId: string };                          // cliente: el motorizado agradeció la propina
+  | { type: 'tip.thanks'; rideId: string }                           // cliente: el motorizado agradeció la propina
+  | { type: 'account_status'; status: 'DRIVER_APPROVED' | 'DRIVER_REJECTED' } // motorizado: el admin revisó sus documentos
+  | { type: 'ride.proximity'; rideId: string; leg: 'PICKUP' | 'DESTINATION'; meters: 1000 | 500 | 100 }; // cliente: el motorizado se acerca
 
 export interface PendingNotice {
   userId: string;

@@ -4,7 +4,7 @@
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Wifi, WifiOff, Phone, CheckCircle2, XCircle } from 'lucide-react';
-import { RidesApi, PricingApi, GeoApi } from '../../api/endpoints';
+import { RidesApi, PricingApi, GeoApi, EntrepreneurApi } from '../../api/endpoints';
 import { errorMessage } from '../../api/http';
 import { useRealtime, useRealtimeConnected, usePolling } from '../../api/hooks';
 import { ACTIVE_RIDE_STATUSES, ApiQuote, ApiRide, ApiUser, GeoPoint, Place } from '../../api/types';
@@ -12,11 +12,13 @@ import AddressPicker from './AddressPicker';
 import ZenithMap from './ZenithMap';
 import FoodOrder from './FoodOrder';
 import TaxiOrder from './TaxiOrder';
-import { Card, PrimaryButton, GhostButton, ErrorText, Row, PlaceLine, soles, STATUS_LABEL, PAYMENT_LABEL } from './ui';
+import { Card, PrimaryButton, GhostButton, ErrorText, Row, PlaceLine, soles, STATUS_LABEL, PAYMENT_LABEL, PaymentMethodIcon } from './ui';
+import TipScreen from './TipScreen';
 import RideChatSos from './RideChatSos';
 import WaitTimer from './WaitTimer';
 import DestinationChangePanel from './DestinationChangePanel';
 import DisputeForm from './DisputeForm';
+import ReportDriverForm from './ReportDriverForm';
 
 type Payment = 'cash' | 'yape' | 'plin';
 
@@ -27,6 +29,7 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
   const [loading, setLoading] = useState(true);
   const [ride, setRide] = useState<ApiRide | null>(null);
   const [finished, setFinished] = useState<ApiRide | null>(null);
+  const [proximityMsg, setProximityMsg] = useState('');
   const [tab, setTab] = useState<'encomienda' | 'comida' | 'taxi'>('encomienda');
 
   // Formulario
@@ -105,12 +108,17 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
     if (ev.type === 'ride.location' && ev.rideId === ride.id) {
       setRide((r) => (r && r.id === ev.rideId ? { ...r, driverLocation: { lat: ev.lat, lng: ev.lng } } : r));
     }
+    if (ev.type === 'ride.proximity' && ev.rideId === ride.id) {
+      const place = ev.leg === 'PICKUP' ? 'del punto de recojo' : 'de tu destino';
+      setProximityMsg(`El motorizado está a ${ev.meters} m ${place}.`);
+    }
   });
 
   usePolling(() => (ride ? refresh(ride.id) : undefined), !!ride, 4000, 20000);
 
   // Cualquier cambio en el formulario invalida el precio.
   useEffect(() => setQuote(null), [origin, destination]);
+  useEffect(() => setProximityMsg(''), [ride?.status]);
 
   // ------------------------------------------------------------ Acciones
   const pickOnMap = (p: GeoPoint) => act(async () => {
@@ -158,6 +166,7 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
 
   const newOrder = () => {
     setFinished(null);
+    setProximityMsg('');
     setDestination(null);
     setDescription('');
     setReceptorName('');
@@ -185,8 +194,20 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
           <h2 className="text-xl font-bold">{STATUS_LABEL[finished.status]}</h2>
         </div>
         <PlaceLine tag="Entrega" address={finished.destination.address} />
-        {ok && <Row label="Total" value={`${soles(finished.food ? finished.food.subtotal + finished.price : finished.price)} · ${PAYMENT_LABEL[finished.paymentMethod] || finished.paymentMethod}`} />}
+        {ok && (
+          <Row
+            label="Total"
+            value={
+              <span className="inline-flex items-center gap-1.5">
+                <PaymentMethodIcon method={finished.paymentMethod} size={16} />
+                {soles(finished.food ? finished.food.subtotal + finished.price : finished.price)} · {PAYMENT_LABEL[finished.paymentMethod] || finished.paymentMethod}
+              </span>
+            }
+          />
+        )}
+        {ok && finished.driverId && <TipScreen rideId={finished.id} />}
         <DisputeForm rideId={finished.id} />
+        {finished.driverId && <ReportDriverForm driverId={finished.driverId} rideId={finished.id} />}
         <PrimaryButton onClick={newOrder}>Hacer otro pedido</PrimaryButton>
       </Card>
     );
@@ -203,6 +224,7 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
         <Card>
           <p className="text-xs uppercase font-semibold text-primary tracking-wide">{STATUS_LABEL[ride.status]}</p>
           {ride.status === 'SEARCHING_DRIVER' && <p className="text-xs text-muted-light">Estamos avisando al conductor más cercano…</p>}
+          {proximityMsg && <p className="text-xs font-semibold text-primary">{proximityMsg}</p>}
           <WaitTimer rideId={ride.id} active={ride.status === 'WAITING_FOR_OTP'} />
           {showOtp && (
             <div className="text-center bg-surface-warm border border-outline-warm rounded-zn-md py-3">
@@ -215,6 +237,18 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
               <p className="text-[10px] uppercase text-muted-light">Código de entrega (dalo solo al recibir el pedido)</p>
               <p className="text-4xl font-black tracking-[0.4em] text-primary">{ride.deliveryOtpCode}</p>
             </div>
+          )}
+          {ride.isEntrepreneurDelivery && ride.status === 'IN_PROGRESS' && ride.entrepreneurPaymentStatus === 'announced' && (
+            <div className="bg-surface-warm border border-outline-warm rounded-zn-md p-3 space-y-2 text-center">
+              <p className="text-sm font-semibold text-on-surface">El motorizado avisó que tu cliente ya pagó.</p>
+              <p className="text-xs text-muted-light">Revisa tu Yape/Plin. Confirma solo cuando veas el dinero en tu cuenta.</p>
+              <PrimaryButton busy={busy} onClick={() => act(async () => setRide(await EntrepreneurApi.confirmPayment(ride.id)))}>
+                Sí, ya me llegó el pago
+              </PrimaryButton>
+            </div>
+          )}
+          {ride.isEntrepreneurDelivery && ride.status === 'IN_PROGRESS' && ride.entrepreneurPaymentStatus === 'confirmed' && (
+            <p className="text-xs uppercase text-primary text-center">Pago confirmado. Esperando que el motorizado entregue.</p>
           )}
           {ride.driverName && (
             <Row
@@ -322,8 +356,9 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
               key={p}
               type="button"
               onClick={() => setPayment(p)}
-              className={`py-2.5 rounded-zn-md border text-xs uppercase font-bold ${payment === p ? 'border-primary text-primary bg-surface-warm' : 'border-outline text-muted-light'}`}
+              className={`py-2.5 rounded-zn-md border text-xs uppercase font-bold flex flex-col items-center gap-1 ${payment === p ? 'border-primary text-primary bg-surface-warm' : 'border-outline text-muted-light'}`}
             >
+              <PaymentMethodIcon method={p} />
               {PAYMENT_LABEL[p]}
             </button>
           ))}

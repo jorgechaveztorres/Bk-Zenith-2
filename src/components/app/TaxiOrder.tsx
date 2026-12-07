@@ -9,7 +9,7 @@ import { TaxiApi } from '../../api/endpoints';
 import { errorMessage } from '../../api/http';
 import type { ApiQuote, ApiRide, ApiScheduledRide, Place } from '../../api/types';
 import AddressPicker from './AddressPicker';
-import { Card, PrimaryButton, GhostButton, ErrorText, soles, PAYMENT_LABEL } from './ui';
+import { Card, PrimaryButton, GhostButton, ErrorText, soles, PAYMENT_LABEL, PaymentMethodIcon } from './ui';
 
 type Payment = 'cash' | 'yape' | 'plin';
 type Mode = 'inmediato' | 'programado';
@@ -37,6 +37,8 @@ export default function TaxiOrder({ onOrdered }: { onOrdered: (ride: ApiRide) =>
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [reserved, setReserved] = useState(false);
+  const [reschedulingId, setReschedulingId] = useState<string | null>(null);
+  const [rescheduleAt, setRescheduleAt] = useState('');
 
   const act = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -96,6 +98,21 @@ export default function TaxiOrder({ onOrdered }: { onOrdered: (ride: ApiRide) =>
     setReserved((v) => !v);
   });
 
+  const requestNowReservation = (id: string) => act(async () => {
+    await TaxiApi.requestNowReservation(id);
+    setReserved((v) => !v);
+  });
+
+  const confirmReschedule = (id: string) => act(async () => {
+    const at = new Date(rescheduleAt);
+    if (Number.isNaN(at.getTime()) || at.getTime() < Date.now() + MIN_LEAD_MINUTES * 60000) {
+      throw new Error('La nueva hora debe tener al menos 2 horas de anticipación.');
+    }
+    await TaxiApi.rescheduleReservation(id, at.toISOString());
+    setReschedulingId(null);
+    setReserved((v) => !v);
+  });
+
   const RESERVATION_LABEL: Record<ApiScheduledRide['status'], string> = {
     pending: 'Programada',
     active: 'Confirmada con conductor',
@@ -142,8 +159,9 @@ export default function TaxiOrder({ onOrdered }: { onOrdered: (ride: ApiRide) =>
                 key={p}
                 type="button"
                 onClick={() => setPayment(p)}
-                className={`py-2.5 rounded-zn-md border text-xs uppercase font-bold ${payment === p ? 'border-primary text-primary bg-surface-warm' : 'border-outline text-muted-light'}`}
+                className={`py-2.5 rounded-zn-md border text-xs uppercase font-bold flex flex-col items-center gap-1 ${payment === p ? 'border-primary text-primary bg-surface-warm' : 'border-outline text-muted-light'}`}
               >
+                <PaymentMethodIcon method={p} />
                 {PAYMENT_LABEL[p]}
               </button>
             ))}
@@ -191,9 +209,31 @@ export default function TaxiOrder({ onOrdered }: { onOrdered: (ride: ApiRide) =>
               <div className="flex items-center justify-between">
                 <span className="text-[10px] uppercase text-primary">{RESERVATION_LABEL[r.status]} · máx {soles(r.maxPrice)}</span>
                 {(r.status === 'pending' || r.status === 'no_driver') && (
-                  <GhostButton disabled={busy} onClick={() => cancelReservation(r.id)} className="py-1 px-2 text-[10px]">Cancelar</GhostButton>
+                  <div className="flex gap-1">
+                    <GhostButton disabled={busy} onClick={() => requestNowReservation(r.id)} className="py-1 px-2 text-[10px]">Pedir ahora</GhostButton>
+                    <GhostButton
+                      disabled={busy}
+                      onClick={() => { setReschedulingId((v) => (v === r.id ? null : r.id)); setRescheduleAt(minDateTimeLocal()); }}
+                      className="py-1 px-2 text-[10px]"
+                    >
+                      Reprogramar
+                    </GhostButton>
+                    <GhostButton disabled={busy} onClick={() => cancelReservation(r.id)} className="py-1 px-2 text-[10px]">Cancelar</GhostButton>
+                  </div>
                 )}
               </div>
+              {reschedulingId === r.id && (
+                <div className="flex items-center gap-2 pt-1">
+                  <input
+                    type="datetime-local"
+                    className="flex-1 bg-surface-warm border border-outline-warm focus:border-primary rounded-zn-md px-2 py-1.5 text-xs outline-none text-on-surface-warm"
+                    min={minDateTimeLocal()}
+                    value={rescheduleAt}
+                    onChange={(e) => setRescheduleAt(e.target.value)}
+                  />
+                  <GhostButton disabled={busy} onClick={() => confirmReschedule(r.id)} className="py-1.5 px-2 text-[10px]">Confirmar</GhostButton>
+                </div>
+              )}
             </div>
           ))}
         </Card>
