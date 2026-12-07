@@ -10,6 +10,7 @@ export const STATUS_LABEL: Record<ApiRideStatus, string> = {
   DRIVER_ARRIVING: 'Conductor en camino al recojo',
   WAITING_FOR_OTP: 'Conductor en el punto de recojo',
   IN_PROGRESS: 'Pedido en camino',
+  ENDED_EARLY: 'Terminado antes de llegar',
   COMPLETED: 'Entregado',
   CANCELLED: 'Cancelado',
   EXPIRED: 'Sin conductor disponible',

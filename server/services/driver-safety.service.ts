@@ -281,6 +281,30 @@ export class DriverSafetyService {
     return rows.map(toRestrictionView);
   }
 
+  /**
+   * Reportes "el conductor me pidió cancelar" (SOS pasajero en TAXI, Fase 2) y
+   * puntos de conducta actuales (100 - 20 por cada reporte, piso 0).
+   */
+  static async pressuredCancelReports(driverId: string): Promise<{
+    conductPoints: number;
+    reports: { id: string; rideId: string | null; reportedBy: string; createdAt: string }[];
+  }> {
+    const pool = getPool();
+    const [prof] = await pool.query<RowDataPacket[]>('SELECT conduct_points FROM driver_profiles WHERE user_id = ?', [driverId]);
+    const [rows] = await pool.query<RowDataPacket[]>(
+      'SELECT id, ride_id, reported_by, created_at FROM driver_pressured_cancel_reports WHERE driver_id = ? ORDER BY created_at DESC', [driverId]
+    );
+    return {
+      conductPoints: prof[0] ? Number(prof[0].conduct_points) : 100,
+      reports: rows.map((r) => ({
+        id: String(r.id),
+        rideId: r.ride_id ? String(r.ride_id) : null,
+        reportedBy: String(r.reported_by),
+        createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
+      })),
+    };
+  }
+
   /** Suspensión por falta grave confirmada (distinta de la restricción temporal: no expira sola). */
   static async suspend(driverId: string, adminId: string, reason: unknown): Promise<void> {
     const r = cleanText(reason, 500);

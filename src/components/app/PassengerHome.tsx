@@ -205,6 +205,14 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
             Se cobró {soles(finished.cancellationFee)} por cancelar {finished.cancellationFeeReason === 'ARRIVED' ? 'con el motorizado ya esperando' : finished.cancellationFeeReason === 'NO_SHOW' ? 'por no salir a recoger el pedido' : 'con el motorizado en camino'}, para compensarlo.
           </p>
         )}
+        {finished.status === 'ENDED_EARLY' && (
+          <p className="text-xs text-[#B8860B]">
+            El viaje terminó antes de llegar {finished.endReason === 'EMERGENCY' ? 'por tu emergencia' : 'porque el conductor no pudo regresar por lo que olvidaste'}. Se cobró solo lo recorrido.
+          </p>
+        )}
+        {finished.extraStopFee > 0 && (
+          <p className="text-xs text-muted-light">Incluye {soles(finished.extraStopFee)} de parada extra.</p>
+        )}
         {ok && (
           <Row
             label="Total"
@@ -305,7 +313,11 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
           myUserId={user.id}
           active={['DRIVER_ASSIGNED', 'DRIVER_ARRIVING', 'WAITING_FOR_OTP', 'IN_PROGRESS'].includes(ride.status)}
         />
-        <RideChatSos rideId={ride.id} myUserId={user.id} fallbackLat={ride.origin.lat} fallbackLng={ride.origin.lng} />
+        <RideChatSos
+          rideId={ride.id} myUserId={user.id} fallbackLat={ride.origin.lat} fallbackLng={ride.origin.lng}
+          orderType={ride.orderType} role="passenger" rideStatus={ride.status} forgotItemStatus={ride.forgotItemStatus}
+          emergencyContactPhone={user.emergencyContactPhone} onRideChanged={() => void refresh(ride.id)}
+        />
       </div>
     );
   }

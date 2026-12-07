@@ -107,6 +107,7 @@ interface UserRow extends RowDataPacket {
   is_blocked: number;
   email_verified: number;
   kyc_status: string;
+  emergency_contact_phone: string | null;
 }
 
 export interface PublicUser {
@@ -117,6 +118,7 @@ export interface PublicUser {
   role: AppRole;
   isAdmin: boolean;
   kycStatus: string;
+  emergencyContactPhone: string | null;
 }
 
 const toPublic = (u: UserRow): PublicUser => ({
@@ -127,9 +129,10 @@ const toPublic = (u: UserRow): PublicUser => ({
   role: u.role,
   isAdmin: u.is_admin === 1,
   kycStatus: u.kyc_status,
+  emergencyContactPhone: u.emergency_contact_phone ?? null,
 });
 
-const USER_FIELDS = 'id, full_name, email, phone, password_hash, role, is_admin, is_blocked, email_verified, kyc_status';
+const USER_FIELDS = 'id, full_name, email, phone, password_hash, role, is_admin, is_blocked, email_verified, kyc_status, emergency_contact_phone';
 
 export interface Session {
   accessToken: string;
@@ -413,4 +416,16 @@ export const switchRole = async (userId: string, deviceInfo?: string): Promise<S
     user.role = newRole;
     return createSession(conn, user, deviceInfo);
   });
+};
+
+/**
+ * Contacto de emergencia (SOS "amenazada" en TAXI): a quién avisar además de soporte.
+ * No existe proxy de enmascaramiento de números; ver nota en RideChatSos.tsx.
+ */
+export const setEmergencyContactPhone = async (userId: string, rawPhone: unknown): Promise<PublicUser> => {
+  const phone = normalizePhone(rawPhone);
+  await getPool().query('UPDATE users SET emergency_contact_phone = ? WHERE id = ?', [phone, userId]);
+  const user = await getUserById(userId);
+  if (!user) throw new AuthError(404, 'Cuenta no encontrada.');
+  return user;
 };

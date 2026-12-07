@@ -51,7 +51,7 @@ const rideNotices = (v: RideView): PendingNotice[] => {
 
 export type RideStatus =
   | 'SEARCHING_DRIVER' | 'DRIVER_ASSIGNED' | 'DRIVER_ARRIVING' | 'WAITING_FOR_OTP'
-  | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED' | 'EXPIRED';
+  | 'IN_PROGRESS' | 'ENDED_EARLY' | 'COMPLETED' | 'CANCELLED' | 'EXPIRED';
 
 /**
  * Cambios que el motorizado puede pedir directamente.
@@ -144,6 +144,10 @@ export interface RideView {
   cancelReason: string | null;
   cancellationFee: number;
   cancellationFeeReason: 'EN_ROUTE' | 'ARRIVED' | 'NO_SHOW' | null;
+  endReason: 'EMERGENCY' | 'FORGOT_ITEM_DECLINED' | null;
+  pausedReason: 'FORGOT_ITEM' | null;
+  forgotItemStatus: 'NONE' | 'PENDING_DRIVER' | 'ACCEPTED' | 'DECLINED';
+  extraStopFee: number;
   isEntrepreneurDelivery: boolean;
   entrepreneurQrPath: string | null;
   entrepreneurQrProvider: string | null;
@@ -151,7 +155,7 @@ export interface RideView {
 }
 
 /** Estados finales: ya no cambian, son los que se listan en el historial. */
-const TERMINAL_STATUSES: RideStatus[] = ['COMPLETED', 'CANCELLED', 'EXPIRED'];
+const TERMINAL_STATUSES: RideStatus[] = ['COMPLETED', 'CANCELLED', 'EXPIRED', 'ENDED_EARLY'];
 const HISTORY_PAGE_SIZE_MAX = 50;
 
 const toNum = (v: unknown): number => Number(v);
@@ -195,6 +199,10 @@ export const toRideView = (r: RowDataPacket): RideView => {
     cancelReason: r.cancel_reason ?? null,
     cancellationFee: r.cancellation_fee !== null && r.cancellation_fee !== undefined ? toNum(r.cancellation_fee) : 0,
     cancellationFeeReason: (r.cancellation_fee_reason as RideView['cancellationFeeReason']) ?? null,
+    endReason: (r.end_reason as RideView['endReason']) ?? null,
+    pausedReason: (r.paused_reason as RideView['pausedReason']) ?? null,
+    forgotItemStatus: (r.forgot_item_status as RideView['forgotItemStatus']) ?? 'NONE',
+    extraStopFee: r.extra_stop_fee !== null && r.extra_stop_fee !== undefined ? toNum(r.extra_stop_fee) : 0,
     isEntrepreneurDelivery: r.is_entrepreneur_delivery === 1 || r.is_entrepreneur_delivery === true,
     entrepreneurQrPath: r.entrepreneur_qr_path ?? null,
     entrepreneurQrProvider: r.entrepreneur_qr_provider ?? null,
@@ -566,7 +574,10 @@ export class RideService {
            destination_arrived_at = NOW(3), completed_at = NOW(3) WHERE id = ?`, [rideId]
       );
       await conn.execute(`UPDATE drivers_online SET status = 'AVAILABLE', current_ride_id = NULL WHERE driver_id = ?`, [driverId]);
-      await WalletService.chargeRideCommission(conn, rideId, driverId, Number(ride.protected_price), String(ride.order_type));
+      // + extra_stop_fee: parada extra por "me olvidé algo" aceptada (Fase 2 SOS pasajero, solo TAXI).
+      await WalletService.chargeRideCommission(
+        conn, rideId, driverId, Number(ride.protected_price) + Number(ride.extra_stop_fee || 0), String(ride.order_type)
+      );
       await DriverRewardsService.recordRideCompleted(conn, driverId, rideId);
       await event(conn, rideId, 'MOTORIZADO', driverId, 'DELIVERY_OTP_CHECK', 'OK');
       const [rows] = await conn.query<RowDataPacket[]>('SELECT * FROM rides WHERE id = ?', [rideId]);
@@ -662,7 +673,7 @@ export class RideService {
       const isPassenger = ride.passenger_id === userId;
       const isDriver = ride.driver_id === userId;
       if (!isPassenger && !isDriver) throw new HttpError(403, 'No puedes cancelar este pedido.');
-      if (['COMPLETED', 'CANCELLED', 'EXPIRED'].includes(String(ride.status))) throw new HttpError(400, 'El pedido ya terminó.');
+      if (['COMPLETED', 'CANCELLED', 'EXPIRED', 'ENDED_EARLY'].includes(String(ride.status))) throw new HttpError(400, 'El pedido ya terminó.');
       if (ride.status === 'IN_PROGRESS') throw new HttpError(400, 'El pedido ya está en camino; contacta a soporte.');
 
       let fee = 0;
@@ -747,5 +758,153 @@ export class RideService {
     });
     notify([...rideNotices(view), ...offerClosed]);
     return view;
+  }
+
+  /**
+   * Termina un viaje TAXI en curso ANTES de llegar al destino (emergencia del
+   * pasajero, o "me olvidé algo" cuando el conductor no acepta regresar).
+   * Cobra tarifa prorrateada por la distancia realmente recorrida (origen -> última
+   * posición GPS conocida del conductor), nunca más que la tarifa protegida completa,
+   * con piso en la tarifa mínima de taxi. Deja al conductor disponible de inmediato.
+   */
+  private static async endRideEarly(
+    conn: PoolConnection, ride: RowDataPacket, reason: 'EMERGENCY' | 'FORGOT_ITEM_DECLINED'
+  ): Promise<number> {
+    const rideId = String(ride.id);
+    const driverId = ride.driver_id ? String(ride.driver_id) : null;
+    const totalKm = ride.distance_km !== null ? Number(ride.distance_km) : 0;
+    const driverLat = ride.driver_lat === null || ride.driver_lat === undefined ? null : Number(ride.driver_lat);
+    const driverLng = ride.driver_lng === null || ride.driver_lng === undefined ? null : Number(ride.driver_lng);
+    const traveledKm = driverLat !== null && driverLng !== null
+      ? getGeodesicDistance(Number(ride.origin_lat), Number(ride.origin_lng), driverLat, driverLng)
+      : 0;
+    const fraction = totalKm > 0 ? Math.min(1, Math.max(0, traveledKm / totalKm)) : 0;
+    const taxiMin = await getNumberSetting('taxi_min', 6.00);
+    const protectedPrice = Number(ride.protected_price) + Number(ride.extra_stop_fee || 0);
+    const proratedFare = Math.min(protectedPrice, Math.max(taxiMin, Number((protectedPrice * fraction).toFixed(2))));
+
+    await conn.execute(
+      `UPDATE rides SET status = 'ENDED_EARLY', end_reason = ?, paused_at = NULL, paused_reason = NULL,
+         protected_price = ?, solicitude_status = 'COMPLETED', completed_at = NOW(3) WHERE id = ?`,
+      [reason, proratedFare, rideId]
+    );
+    if (driverId) {
+      await conn.execute(`UPDATE drivers_online SET status = 'AVAILABLE', current_ride_id = NULL WHERE driver_id = ?`, [driverId]);
+      await WalletService.chargeRideCommission(conn, rideId, driverId, proratedFare, String(ride.order_type));
+    }
+    return proratedFare;
+  }
+
+  /**
+   * El pasajero (TAXI, viaje en curso) declara una emergencia personal: el viaje
+   * termina donde esté el conductor ahora mismo, se cobra solo lo recorrido y
+   * queda registrado como evento de emergencia para que soporte lo vea.
+   */
+  static async passengerEmergencyEnd(rideId: string, passengerId: string, comment: unknown): Promise<RideView> {
+    const view = await withTransaction(async (conn) => {
+      const ride = await lockRide(conn, rideId);
+      if (ride.passenger_id !== passengerId) throw new HttpError(403, 'Este pedido no es tuyo.');
+      if (String(ride.order_type) !== 'TAXI') throw new HttpError(400, 'Esta opción es solo para viajes TAXI.');
+      if (ride.status !== 'IN_PROGRESS') throw new HttpError(400, 'Solo puedes hacer esto con el viaje en curso.');
+
+      await RideService.endRideEarly(conn, ride, 'EMERGENCY');
+      await conn.execute(
+        `INSERT INTO emergency_events (ride_id, user_id, user_role, emergency_type, lat, lng, comment)
+         VALUES (?, ?, 'SOLICITANTE', 'EMERGENCIA_PASAJERO', ?, ?, ?)`,
+        [rideId, passengerId, Number(ride.origin_lat), Number(ride.origin_lng), cleanText(comment, 500) ?? null]
+      );
+      await event(conn, rideId, 'SOLICITANTE', passengerId, 'RIDE_ENDED_EMERGENCY');
+      const [rows] = await conn.query<RowDataPacket[]>('SELECT * FROM rides WHERE id = ?', [rideId]);
+      return toRideView(rows[0]);
+    });
+    notify(rideNotices(view));
+    return view;
+  }
+
+  /**
+   * El pasajero (TAXI, viaje en curso) pide regresar porque se le olvidó algo.
+   * No cancela nada todavía: solo pausa el viaje y avisa al conductor por el chat
+   * (el mensaje mismo lo manda el route handler, reusando chat.service.ts).
+   */
+  static async requestForgotItem(rideId: string, passengerId: string): Promise<RideView> {
+    const view = await withTransaction(async (conn) => {
+      const ride = await lockRide(conn, rideId);
+      if (ride.passenger_id !== passengerId) throw new HttpError(403, 'Este pedido no es tuyo.');
+      if (String(ride.order_type) !== 'TAXI') throw new HttpError(400, 'Esta opción es solo para viajes TAXI.');
+      if (ride.status !== 'IN_PROGRESS') throw new HttpError(400, 'Solo puedes hacer esto con el viaje en curso.');
+      if (ride.forgot_item_status === 'PENDING_DRIVER') throw new HttpError(409, 'Ya le avisamos al conductor, espera su respuesta.');
+
+      await conn.execute(
+        `UPDATE rides SET paused_at = NOW(3), paused_reason = 'FORGOT_ITEM', forgot_item_status = 'PENDING_DRIVER' WHERE id = ?`,
+        [rideId]
+      );
+      await event(conn, rideId, 'SOLICITANTE', passengerId, 'FORGOT_ITEM_REQUESTED');
+      const [rows] = await conn.query<RowDataPacket[]>('SELECT * FROM rides WHERE id = ?', [rideId]);
+      return toRideView(rows[0]);
+    });
+    notify(rideNotices(view));
+    return view;
+  }
+
+  /** El conductor acepta (regresa, +S/1.00 de parada extra) o rechaza (soporte cierra el viaje donde está, cobrando solo lo recorrido). */
+  static async respondForgotItem(rideId: string, driverId: string, accept: unknown): Promise<RideView> {
+    const view = await withTransaction(async (conn) => {
+      const ride = await lockRide(conn, rideId);
+      if (ride.driver_id !== driverId) throw new HttpError(403, 'Este pedido no es tuyo.');
+      if (ride.forgot_item_status !== 'PENDING_DRIVER') throw new HttpError(400, 'No hay ninguna solicitud de "olvidé algo" pendiente.');
+
+      if (accept === true) {
+        await conn.execute(
+          `UPDATE rides SET forgot_item_status = 'ACCEPTED', paused_at = NULL, paused_reason = NULL,
+             extra_stop_fee = extra_stop_fee + 1.00 WHERE id = ?`,
+          [rideId]
+        );
+        await event(conn, rideId, 'MOTORIZADO', driverId, 'FORGOT_ITEM_ACCEPTED');
+      } else {
+        await conn.execute(`UPDATE rides SET forgot_item_status = 'DECLINED' WHERE id = ?`, [rideId]);
+        await RideService.endRideEarly(conn, ride, 'FORGOT_ITEM_DECLINED');
+        await event(conn, rideId, 'MOTORIZADO', driverId, 'FORGOT_ITEM_DECLINED');
+      }
+      const [rows] = await conn.query<RowDataPacket[]>('SELECT * FROM rides WHERE id = ?', [rideId]);
+      return toRideView(rows[0]);
+    });
+    notify(rideNotices(view));
+    return view;
+  }
+
+  /**
+   * El pasajero reporta que el conductor le pidió cancelar el pedido (para esquivar
+   * la comisión, como en InDrive). -20 puntos de conducta al conductor; a la 2da vez,
+   * restricción de 48h (reutiliza driver_profiles.suspended_until, ya filtrado por
+   * dispatch.service.ts). Queda en un log inmutable, nunca se edita ni se borra.
+   */
+  static async reportPressuredCancel(rideId: string, passengerId: string): Promise<{ reportCount: number; suspended: boolean }> {
+    return withTransaction(async (conn) => {
+      const ride = await lockRide(conn, rideId);
+      if (ride.passenger_id !== passengerId) throw new HttpError(403, 'Este pedido no es tuyo.');
+      if (!ride.driver_id) throw new HttpError(400, 'Este pedido no tiene conductor asignado.');
+      const driverId = String(ride.driver_id);
+
+      await conn.execute(
+        `INSERT INTO driver_pressured_cancel_reports (id, driver_id, ride_id, reported_by) VALUES (?, ?, ?, ?)`,
+        [crypto.randomUUID(), driverId, rideId, passengerId]
+      );
+      await conn.execute(
+        `UPDATE driver_profiles SET conduct_points = GREATEST(0, conduct_points - 20) WHERE user_id = ?`, [driverId]
+      );
+      const [cnt] = await conn.query<RowDataPacket[]>(
+        `SELECT COUNT(*) AS n FROM driver_pressured_cancel_reports WHERE driver_id = ?`, [driverId]
+      );
+      const reportCount = Number(cnt[0]?.n || 0);
+      let suspended = false;
+      if (reportCount >= 2) {
+        await conn.execute(
+          `UPDATE driver_profiles SET suspended_until = NOW(3) + INTERVAL 48 HOUR WHERE user_id = ?`, [driverId]
+        );
+        suspended = true;
+      }
+      await event(conn, rideId, 'SOLICITANTE', passengerId, 'DRIVER_PRESSURED_CANCEL_REPORTED');
+      return { reportCount, suspended };
+    });
   }
 }

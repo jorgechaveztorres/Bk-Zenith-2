@@ -10,12 +10,12 @@
  * estaba, con esa limitación conocida y documentada.
  */
 import React, { useCallback, useEffect, useState } from 'react';
-import { MessageCircle, Siren, Send, CheckCircle2 } from 'lucide-react';
+import { MessageCircle, Siren, Send, CheckCircle2, PhoneCall, ShieldAlert } from 'lucide-react';
 import { RidesApi } from '../../api/endpoints';
 import { errorMessage } from '../../api/http';
 import { useRealtime, usePolling } from '../../api/hooks';
 import { currentFix } from '../../api/gps';
-import type { ApiChatMessage, EmergencyType } from '../../api/types';
+import type { ApiChatMessage, EmergencyType, OrderType, ApiRideStatus } from '../../api/types';
 import { GhostButton, ErrorText } from './ui';
 
 const SOS_TYPES: { key: EmergencyType; label: string }[] = [
@@ -34,9 +34,20 @@ interface Props {
   /** Ubicación de respaldo si el GPS falla al reportar un SOS (ej. el origen del pedido). */
   fallbackLat: number;
   fallbackLng: number;
+  /** TAXI (pasajero, viaje en curso) usa el menú de 4 opciones de la Fase 2; todo lo demás, el genérico. */
+  orderType?: OrderType;
+  role?: 'passenger' | 'driver';
+  rideStatus?: ApiRideStatus;
+  forgotItemStatus?: 'NONE' | 'PENDING_DRIVER' | 'ACCEPTED' | 'DECLINED';
+  /** Para el botón "Llamar a mi contacto" del SOS rojo. */
+  emergencyContactPhone?: string | null;
+  onRideChanged?: () => void;
 }
 
-export default function RideChatSos({ rideId, myUserId, fallbackLat, fallbackLng }: Props) {
+export default function RideChatSos({
+  rideId, myUserId, fallbackLat, fallbackLng,
+  orderType, role = 'passenger', rideStatus, forgotItemStatus = 'NONE', emergencyContactPhone, onRideChanged,
+}: Props) {
   const [open, setOpen] = useState<'chat' | 'sos' | null>(null);
   const [messages, setMessages] = useState<ApiChatMessage[]>([]);
   const [canSend, setCanSend] = useState(true);
@@ -45,6 +56,9 @@ export default function RideChatSos({ rideId, myUserId, fallbackLat, fallbackLng
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [sosSent, setSosSent] = useState(false);
+  const [threatMode, setThreatMode] = useState(false);
+  const [pressuredSent, setPressuredSent] = useState(false);
+  const isTaxiPassenger = role === 'passenger' && orderType === 'TAXI';
 
   const load = useCallback(async () => {
     try {
@@ -99,8 +113,79 @@ export default function RideChatSos({ rideId, myUserId, fallbackLat, fallbackLng
     }
   };
 
+  /** "No me siento segura" / "Me siento amenazada": reporta SOS pero NO termina el viaje (soporte solo acompaña). */
+  const reportSosAlert = (type: EmergencyType) => reportSos(type);
+
+  const emergencyEnd = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await RidesApi.emergencyEnd(rideId);
+      setOpen(null);
+      onRideChanged?.();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const forgotItem = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await RidesApi.requestForgotItem(rideId);
+      onRideChanged?.();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const respondForgotItem = async (accept: boolean) => {
+    setBusy(true);
+    setError('');
+    try {
+      await RidesApi.respondForgotItem(rideId, accept);
+      onRideChanged?.();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const reportPressuredCancel = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await RidesApi.reportPressuredCancel(rideId);
+      setPressuredSent(true);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-2">
+      {role === 'driver' && orderType === 'TAXI' && forgotItemStatus === 'PENDING_DRIVER' && (
+        <div className="bg-error-container border border-zenith-error/30 rounded-zn-md p-3 space-y-2">
+          <p className="text-xs text-on-error-container">El cliente dice que se le olvidó algo y pide regresar. Si aceptas, se agrega S/ 1.00 de parada extra.</p>
+          <div className="grid grid-cols-2 gap-2">
+            <GhostButton type="button" disabled={busy} onClick={() => respondForgotItem(true)}>Regresar (+S/ 1.00)</GhostButton>
+            <GhostButton type="button" disabled={busy} className="!border-zenith-error/40 !text-zenith-error" onClick={() => respondForgotItem(false)}>
+              No puedo, seguir viaje
+            </GhostButton>
+          </div>
+        </div>
+      )}
+      {role === 'passenger' && orderType === 'TAXI' && forgotItemStatus === 'PENDING_DRIVER' && (
+        <p className="text-[10px] uppercase text-muted-light text-center">Avisamos al conductor, esperando su respuesta…</p>
+      )}
+
       <div className="grid grid-cols-2 gap-2">
         <GhostButton type="button" onClick={() => setOpen(open === 'chat' ? null : 'chat')}>
           <MessageCircle size={14} />Chat
@@ -156,7 +241,56 @@ export default function RideChatSos({ rideId, myUserId, fallbackLat, fallbackLng
 
       {open === 'sos' && (
         <div className="bg-error-container border border-zenith-error/30 rounded-zn-md p-3 space-y-2">
-          {sosSent ? (
+          {isTaxiPassenger ? (
+            threatMode ? (
+              <div className="space-y-2">
+                <p className="text-xs font-semibold text-on-error-container">Soporte y tu contacto ya fueron avisados con tu ubicación en vivo.</p>
+                <a href="tel:105" className="flex items-center justify-center gap-2 bg-zenith-error text-on-zenith-error rounded-zn-md py-2.5 text-xs font-semibold">
+                  <PhoneCall size={14} />Llamar 105 (Policía)
+                </a>
+                {emergencyContactPhone && (
+                  <a href={`tel:${emergencyContactPhone}`} className="flex items-center justify-center gap-2 border border-zenith-error/40 text-on-error-container rounded-zn-md py-2.5 text-xs font-semibold">
+                    <PhoneCall size={14} />Llamar a mi contacto
+                  </a>
+                )}
+              </div>
+            ) : sosSent ? (
+              <div className="flex items-start gap-2 text-on-error-container">
+                <CheckCircle2 size={16} className="shrink-0 mt-0.5" />
+                <p className="text-xs">Soporte fue notificado con tu ubicación. Te sigue acompañando en vivo.</p>
+              </div>
+            ) : (
+              <>
+                <p className="text-xs text-on-error-container">¿Qué está pasando?</p>
+                <div className="grid grid-cols-1 gap-1.5">
+                  <GhostButton type="button" disabled={busy} className="!border-zenith-error/40 !text-on-error-container !text-xs !py-2.5" onClick={forgotItem}>
+                    Me olvidé algo
+                  </GhostButton>
+                  <GhostButton type="button" disabled={busy} className="!border-zenith-error/40 !text-on-error-container !text-xs !py-2.5" onClick={emergencyEnd}>
+                    Tengo una emergencia
+                  </GhostButton>
+                  <GhostButton type="button" disabled={busy} className="!border-zenith-error/40 !text-on-error-container !text-xs !py-2.5" onClick={() => reportSosAlert('INSEGURIDAD')}>
+                    No me siento segura/o
+                  </GhostButton>
+                  <GhostButton
+                    type="button"
+                    disabled={busy}
+                    className="!border-zenith-error !text-on-zenith-error !bg-zenith-error !text-xs !py-2.5"
+                    onClick={() => { void reportSosAlert('AMENAZA'); setThreatMode(true); }}
+                  >
+                    <ShieldAlert size={14} className="inline mr-1" />Me siento amenazada/o (SOS)
+                  </GhostButton>
+                </div>
+                {pressuredSent ? (
+                  <p className="text-[10px] uppercase text-on-error-container text-center pt-1">Reporte enviado a soporte.</p>
+                ) : (
+                  <button type="button" disabled={busy} onClick={reportPressuredCancel} className="w-full text-[10px] uppercase text-on-error-container underline pt-1">
+                    El conductor me pidió cancelar
+                  </button>
+                )}
+              </>
+            )
+          ) : sosSent ? (
             <div className="flex items-start gap-2 text-on-error-container">
               <CheckCircle2 size={16} className="shrink-0 mt-0.5" />
               <p className="text-xs">Soporte fue notificado con tu ubicación. Si es un riesgo inmediato, llama también a la Policía (105) o SAMU (106).</p>

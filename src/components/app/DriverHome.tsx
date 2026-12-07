@@ -341,7 +341,11 @@ export default function DriverHome({ user }: { user: ApiUser }) {
           myUserId={user.id}
           active={['DRIVER_ASSIGNED', 'DRIVER_ARRIVING', 'WAITING_FOR_OTP', 'IN_PROGRESS'].includes(ride.status)}
         />
-        <RideChatSos rideId={ride.id} myUserId={user.id} fallbackLat={ride.origin.lat} fallbackLng={ride.origin.lng} />
+        <RideChatSos
+          rideId={ride.id} myUserId={user.id} fallbackLat={ride.origin.lat} fallbackLng={ride.origin.lng}
+          orderType={ride.orderType} role="driver" rideStatus={ride.status} forgotItemStatus={ride.forgotItemStatus}
+          onRideChanged={() => void loadRide()}
+        />
       </div>
     );
   }

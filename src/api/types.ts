@@ -13,6 +13,7 @@ export interface ApiUser {
   role: AppRole;
   isAdmin: boolean;
   kycStatus: string;
+  emergencyContactPhone: string | null;
 }
 
 export interface ApiSession {
@@ -28,6 +29,7 @@ export type ApiRideStatus =
   | 'DRIVER_ARRIVING'
   | 'WAITING_FOR_OTP'
   | 'IN_PROGRESS'
+  | 'ENDED_EARLY'
   | 'COMPLETED'
   | 'CANCELLED'
   | 'EXPIRED';
@@ -215,7 +217,8 @@ export interface ApiChatThread {
 
 export type EmergencyType =
   | 'ACCIDENTE' | 'ROBO_ASALTO' | 'ACOSO' | 'AVERIA_VEHICULO'
-  | 'PROBLEMA_CON_CLIENTE' | 'PROBLEMA_CON_MOTORIZADO' | 'OTRO';
+  | 'PROBLEMA_CON_CLIENTE' | 'PROBLEMA_CON_MOTORIZADO' | 'OTRO'
+  | 'INSEGURIDAD' | 'AMENAZA' | 'EMERGENCIA_PASAJERO';
 
 export interface ApiSosEvent {
   id: string;
@@ -352,6 +355,10 @@ export interface ApiRide {
   cancelReason: string | null;
   cancellationFee: number;
   cancellationFeeReason: 'EN_ROUTE' | 'ARRIVED' | 'NO_SHOW' | null;
+  endReason: 'EMERGENCY' | 'FORGOT_ITEM_DECLINED' | null;
+  pausedReason: 'FORGOT_ITEM' | null;
+  forgotItemStatus: 'NONE' | 'PENDING_DRIVER' | 'ACCEPTED' | 'DECLINED';
+  extraStopFee: number;
   /** Solo para el cliente, mientras el código de recojo sirve. */
   otpCode?: string;
   deliveryOtpCode?: string;

@@ -13,11 +13,14 @@ import { AdminService } from './admin.service';
 
 export type EmergencyType =
   | 'ACCIDENTE' | 'ROBO_ASALTO' | 'ACOSO' | 'AVERIA_VEHICULO'
-  | 'PROBLEMA_CON_CLIENTE' | 'PROBLEMA_CON_MOTORIZADO' | 'OTRO';
+  | 'PROBLEMA_CON_CLIENTE' | 'PROBLEMA_CON_MOTORIZADO' | 'OTRO'
+  // SOS del pasajero en TAXI (Fase 2): "no me siento segura" y "me siento amenazada".
+  | 'INSEGURIDAD' | 'AMENAZA' | 'EMERGENCIA_PASAJERO';
 
 const VALID_TYPES: EmergencyType[] = [
   'ACCIDENTE', 'ROBO_ASALTO', 'ACOSO', 'AVERIA_VEHICULO',
   'PROBLEMA_CON_CLIENTE', 'PROBLEMA_CON_MOTORIZADO', 'OTRO',
+  'INSEGURIDAD', 'AMENAZA', 'EMERGENCIA_PASAJERO',
 ];
 
 export interface SosEventView {

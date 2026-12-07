@@ -100,7 +100,7 @@ export class DisputeService {
       const isPassenger = r.passenger_id === userId;
       const isDriver = r.driver_id === userId;
       if (!isPassenger && !isDriver) throw new HttpError(403, 'No puedes reclamar sobre un pedido que no es tuyo.');
-      if (!['COMPLETED', 'CANCELLED'].includes(String(r.status))) throw new HttpError(400, 'Solo se puede reclamar sobre un pedido ya terminado.');
+      if (!['COMPLETED', 'CANCELLED', 'ENDED_EARLY'].includes(String(r.status))) throw new HttpError(400, 'Solo se puede reclamar sobre un pedido ya terminado.');
 
       const [existing] = await conn.query<RowDataPacket[]>(
         `SELECT id FROM disputes WHERE ride_id = ? AND filed_by = ? AND status NOT IN ('CLOSED') LIMIT 1`, [rideId, userId]

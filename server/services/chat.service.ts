@@ -161,7 +161,7 @@ export class ChatService {
               (SELECT created_at FROM chat_messages c WHERE c.ride_id = r.id ORDER BY c.created_at DESC LIMIT 1) AS last_message_at
        FROM rides r
        WHERE r.status IN (${ACTIVE_CHAT_STATUSES.map(() => '?').join(',')})
-          OR (r.status IN ('COMPLETED','CANCELLED') AND r.updated_at > NOW(3) - INTERVAL ${POST_CLOSE_GRACE_MINUTES} MINUTE)
+          OR (r.status IN ('COMPLETED','CANCELLED','ENDED_EARLY') AND r.updated_at > NOW(3) - INTERVAL ${POST_CLOSE_GRACE_MINUTES} MINUTE)
        HAVING msg_count > 0
        ORDER BY last_message_at DESC
        LIMIT 100`,

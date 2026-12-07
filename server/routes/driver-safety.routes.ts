@@ -46,6 +46,11 @@ router.get('/admin/drivers/:driverId/restrictions', requireAppRole(['admin']), h
   restrictions: await DriverSafetyService.listRestrictions(req.params.driverId),
 })));
 
+/** SOS pasajero en TAXI (Fase 2): reportes "me pidió cancelar" y puntos de conducta. */
+router.get('/admin/drivers/:driverId/pressured-cancel-reports', requireAppRole(['admin']), handle(async (req) =>
+  DriverSafetyService.pressuredCancelReports(req.params.driverId)
+));
+
 router.post('/admin/incidents/:id/decide', requireAppRole(['admin']), handle(async (req) => ({
   incident: await DriverSafetyService.decide(req.params.id, uid(req), req.body?.decision, req.body?.note, req.body?.action),
 })));

@@ -8,7 +8,7 @@ import { errorMessage } from '../../api/http';
 import type { ApiRideListItem } from '../../api/types';
 import { Card, ErrorText, soles } from './ui';
 
-const STATUSES = ['', 'REQUESTED', 'SEARCHING_DRIVER', 'DRIVER_ASSIGNED', 'DRIVER_ARRIVING', 'WAITING_FOR_OTP', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED', 'EXPIRED'];
+const STATUSES = ['', 'REQUESTED', 'SEARCHING_DRIVER', 'DRIVER_ASSIGNED', 'DRIVER_ARRIVING', 'WAITING_FOR_OTP', 'IN_PROGRESS', 'ENDED_EARLY', 'COMPLETED', 'CANCELLED', 'EXPIRED'];
 
 export default function AdminRides() {
   const [status, setStatus] = useState('');

@@ -110,6 +110,27 @@ router.post('/:rideId/rate', requireAppRole(['passenger', 'driver']), handle(asy
   ride: await RideService.rateRide(req.params.rideId, uid(req), req.body?.rating, req.body?.feedback),
 })));
 
+// ------------------------------------------------- SOS del pasajero en TAXI (Fase 2)
+/** "Tengo una emergencia": termina el viaje donde esté, cobra solo lo recorrido. */
+router.post('/:rideId/sos/emergency-end', requireAppRole(['passenger']), handle(async (req) => ({
+  ride: await RideService.passengerEmergencyEnd(req.params.rideId, uid(req), req.body?.comment),
+})));
+
+/** "Me olvidé algo": pausa el viaje y le avisa al conductor (el aviso se manda por chat aparte). */
+router.post('/:rideId/forgot-item', requireAppRole(['passenger']), handle(async (req) => ({
+  ride: await RideService.requestForgotItem(req.params.rideId, uid(req)),
+})));
+
+/** El conductor acepta (regresa, +S/1.00) o rechaza (se termina el viaje ahí mismo). */
+router.post('/:rideId/forgot-item/respond', requireAppRole(['driver']), handle(async (req) => ({
+  ride: await RideService.respondForgotItem(req.params.rideId, uid(req), req.body?.accept),
+})));
+
+/** El pasajero reporta que el conductor le pidió cancelar (-20 puntos de conducta). */
+router.post('/:rideId/report-pressured-cancel', requireAppRole(['passenger']), handle(async (req) =>
+  RideService.reportPressuredCancel(req.params.rideId, uid(req))
+, 201));
+
 // --------------------------------------------------------- Chat del pedido
 router.get('/:rideId/chat/messages', requireAppRole(['passenger', 'driver']), handle(async (req) =>
   ChatService.list(req.params.rideId, uid(req), false)

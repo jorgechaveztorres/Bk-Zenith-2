@@ -66,6 +66,13 @@ export const AuthApi = {
     return s.user;
   },
 
+  /** Contacto de emergencia para el SOS "amenazada" en TAXI. */
+  async setEmergencyContact(phone: string) {
+    const r = await api<{ user: ApiUser }>('POST', '/auth/emergency-contact', { phone });
+    updateSessionUser(r.user);
+    return r.user;
+  },
+
   async logout() {
     const refreshToken = getRefreshToken();
     clearSession();
@@ -110,6 +117,18 @@ export const RidesApi = {
   /** El motorizado marca "cliente no salió" tras esperar el mínimo y subir una foto del lugar (categoría "Incidente"). */
   reportNoShow: async (rideId: string) =>
     (await api<{ ride: ApiRide }>('POST', `/rides/${encodeURIComponent(rideId)}/report-no-show`)).ride,
+  /** SOS pasajero en TAXI: "tengo una emergencia" — termina el viaje donde esté, cobra solo lo recorrido. */
+  emergencyEnd: async (rideId: string, comment?: string) =>
+    (await api<{ ride: ApiRide }>('POST', `/rides/${encodeURIComponent(rideId)}/sos/emergency-end`, { comment })).ride,
+  /** SOS pasajero en TAXI: "me olvidé algo" — pausa el viaje y avisa al conductor. */
+  requestForgotItem: async (rideId: string) =>
+    (await api<{ ride: ApiRide }>('POST', `/rides/${encodeURIComponent(rideId)}/forgot-item`)).ride,
+  /** El conductor acepta (regresa, +S/1.00) o rechaza (se cobra solo lo recorrido). */
+  respondForgotItem: async (rideId: string, accept: boolean) =>
+    (await api<{ ride: ApiRide }>('POST', `/rides/${encodeURIComponent(rideId)}/forgot-item/respond`, { accept })).ride,
+  /** El pasajero reporta que el conductor le pidió cancelar (-20 puntos de conducta al conductor). */
+  reportPressuredCancel: (rideId: string) =>
+    api<{ reportCount: number; suspended: boolean }>('POST', `/rides/${encodeURIComponent(rideId)}/report-pressured-cancel`),
   /** Pedido ya recogido (IN_PROGRESS): no se cancela directo, se pide revisión a soporte. */
   requestCancellationReview: async (rideId: string, reason?: string) =>
     (await api<{ request: ApiCancellationRequest }>('POST', `/rides/${encodeURIComponent(rideId)}/request-cancellation-review`, { reason })).request,
@@ -398,6 +417,11 @@ export const AdminApi = {
     (await api<{ incidents: ApiSafetyIncident[] }>('GET', `/driver-safety/admin/drivers/${encodeURIComponent(driverId)}/incidents`)).incidents,
   driverRestrictions: async (driverId: string) =>
     (await api<{ restrictions: ApiDriverRestriction[] }>('GET', `/driver-safety/admin/drivers/${encodeURIComponent(driverId)}/restrictions`)).restrictions,
+  /** SOS pasajero en TAXI (Fase 2): reportes "me pidió cancelar" y puntos de conducta. */
+  pressuredCancelReports: (driverId: string) =>
+    api<{ conductPoints: number; reports: { id: string; rideId: string | null; reportedBy: string; createdAt: string }[] }>(
+      'GET', `/driver-safety/admin/drivers/${encodeURIComponent(driverId)}/pressured-cancel-reports`
+    ),
   decideSafetyIncident: async (incidentId: string, decision: IncidentStatus, note?: string, action?: { type: 'RESTRICTION'; hours: number } | { type: 'SUSPENSION' }) =>
     (await api<{ incident: ApiSafetyIncident }>('POST', `/driver-safety/admin/incidents/${encodeURIComponent(incidentId)}/decide`, { decision, note, action })).incident,
   restrictDriver: async (driverId: string, hours: number, reason: string) =>

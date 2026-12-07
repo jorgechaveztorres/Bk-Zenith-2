@@ -69,6 +69,35 @@ function AdminSafety() {
     }
   };
 
+  const [pressuredOpen, setPressuredOpen] = useState<Record<string, boolean>>({});
+  const [pressured, setPressured] = useState<Record<string, { conductPoints: number; reports: { id: string; rideId: string | null; createdAt: string }[] }>>({});
+  const togglePressured = (driverId: string) => {
+    const willOpen = !pressuredOpen[driverId];
+    setPressuredOpen((o) => ({ ...o, [driverId]: willOpen }));
+    if (willOpen) {
+      AdminApi.pressuredCancelReports(driverId)
+        .then((r) => setPressured((p) => ({ ...p, [driverId]: r })))
+        .catch((err) => setError(errorMessage(err)));
+    }
+  };
+
+  // Búsqueda independiente de incidentes: un motorizado con su 1er reporte de
+  // "me pidió cancelar" no tiene todavía ninguna denuncia de seguridad archivada,
+  // así que esto no puede depender de la lista de incidentes de arriba.
+  const [lookupDriverId, setLookupDriverId] = useState('');
+  const [lookupResult, setLookupResult] = useState<{ conductPoints: number; reports: { id: string; rideId: string | null; createdAt: string }[] } | null>(null);
+  const [lookupError, setLookupError] = useState('');
+  const [lookupBusy, setLookupBusy] = useState(false);
+  const runLookup = () => {
+    const driverId = lookupDriverId.trim();
+    if (!driverId) { setLookupError('Ingresa el ID del motorizado.'); return; }
+    setLookupBusy(true); setLookupError(''); setLookupResult(null);
+    AdminApi.pressuredCancelReports(driverId)
+      .then((r) => setLookupResult(r))
+      .catch((err) => setLookupError(errorMessage(err)))
+      .finally(() => setLookupBusy(false));
+  };
+
   const liftRestriction = (driverId: string, restrictionId: string) => {
     setBusyId(restrictionId); setError('');
     AdminApi.liftRestriction(restrictionId)
@@ -129,6 +158,34 @@ function AdminSafety() {
         ))}
       </div>
       <ErrorText text={error} />
+
+      <Card>
+        <p className="text-xs text-on-primary/70 mb-2">
+          <ShieldAlert size={14} className="inline mr-1" />
+          Reportes "me pidió cancelar" por ID de motorizado — incluye al conductor con un solo reporte, aunque todavía no tenga ninguna denuncia de seguridad.
+        </p>
+        <div className="flex gap-2">
+          <input className="flex-1 bg-surface-warm border border-outline-warm rounded-zn-md px-3 py-2 text-sm outline-none text-on-surface-warm"
+            placeholder="ID del motorizado" value={lookupDriverId}
+            onChange={(e) => setLookupDriverId(e.target.value)} />
+          <GhostButton busy={lookupBusy} onClick={runLookup}>Buscar</GhostButton>
+        </div>
+        <ErrorText text={lookupError} />
+        {lookupResult && (
+          <div className="bg-surface-warm rounded-zn-sm p-2 space-y-1 mt-2">
+            <Row label="Puntos de conducta" value={String(lookupResult.conductPoints)} />
+            <Row label="Reportes totales" value={String(lookupResult.reports.length)} />
+            {lookupResult.reports.length === 0 ? (
+              <p className="text-xs text-muted-light">Sin reportes registrados.</p>
+            ) : (
+              lookupResult.reports.map((r) => (
+                <p key={r.id} className="text-xs text-muted-light">{new Date(r.createdAt).toLocaleString('es-PE')} — pedido {r.rideId?.slice(0, 8) ?? '—'}</p>
+              ))
+            )}
+          </div>
+        )}
+      </Card>
+
       {loading ? <p className="text-sm text-on-primary/70">Cargando…</p> : items.length === 0 ? (
         <Card><p className="text-sm text-muted-light text-center">No hay denuncias en este estado.</p></Card>
       ) : (
@@ -196,6 +253,18 @@ function AdminSafety() {
                         </div>
                       ))
                     )}
+                  </div>
+                )}
+                <GhostButton onClick={() => togglePressured(i.driverId)}>
+                  <ShieldAlert size={14} />{pressuredOpen[i.driverId] ? 'Ocultar "me pidió cancelar"' : 'Ver reportes "me pidió cancelar"'}
+                </GhostButton>
+                {pressuredOpen[i.driverId] && (
+                  <div className="bg-surface-warm rounded-zn-sm p-2 space-y-1">
+                    <Row label="Puntos de conducta" value={String(pressured[i.driverId]?.conductPoints ?? 100)} />
+                    <Row label="Reportes totales" value={String(pressured[i.driverId]?.reports.length ?? 0)} />
+                    {(pressured[i.driverId]?.reports || []).map((r) => (
+                      <p key={r.id} className="text-xs text-muted-light">{new Date(r.createdAt).toLocaleString('es-PE')} — pedido {r.rideId?.slice(0, 8) ?? '—'}</p>
+                    ))}
                   </div>
                 )}
                 <GhostButton busy={busyId === i.driverId} onClick={() => liftSuspension(i.driverId)}>
