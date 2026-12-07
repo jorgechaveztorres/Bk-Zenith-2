@@ -22,6 +22,43 @@ const CACHE_MAX = 2000;
 /** Punto de preferencia: centro de Trujillo (no excluye otras zonas). */
 const TRUJILLO_PROXIMITY = '-79.0290,-8.1116';
 
+/**
+ * Alias/siglas de Trujillo que la gente escribe tal cual y que un geocodificador
+ * no entiende por sí solo. Se expanden al nombre completo ANTES de buscar (no son
+ * coordenadas fijas: el geocodificador sigue siendo el que ubica el punto).
+ */
+const TRUJILLO_ALIASES: Record<string, string> = {
+  UNT: 'Universidad Nacional de Trujillo, Av. Juan Pablo II',
+  UPAO: 'Universidad Privada Antenor Orrego, Av. América Sur 3145',
+  HRDT: 'Hospital Regional Docente de Trujillo',
+  'PARQUE CALIFORNIA': 'Parque California, Trujillo',
+  'MALL AVENTURA': 'Mall Aventura Plaza Trujillo',
+  'REAL PLAZA': 'Real Plaza Trujillo',
+  'MERCADO CENTRAL': 'Mercado Central de Trujillo',
+};
+
+const ALIAS_REGEX = new RegExp(
+  `\\b(${Object.keys(TRUJILLO_ALIASES)
+    .sort((a, b) => b.length - a.length)
+    .map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('|')})\\b`,
+  'i',
+);
+
+/** "unt" -> "Universidad Nacional de Trujillo, Av. Juan Pablo II" (reemplaza solo la sigla, conserva el resto). */
+const expandAliases = (q: string): string => {
+  const m = ALIAS_REGEX.exec(q);
+  if (!m) return q;
+  const expansion = TRUJILLO_ALIASES[m[1].toUpperCase()];
+  if (!expansion) return q;
+  return `${q.slice(0, m.index)}${expansion}${q.slice(m.index + m[0].length)}`;
+};
+
+/** "Urb.", "Urbanización", "Mz.", "Lt.", "s/n" estorban más de lo que ayudan al geocodificador. */
+const NOISE_WORDS = /\b(urbanizaci[oó]n|urb|mz|manzana|lt|lote|s\/n)\.?(?=[\s,]|$)/gi;
+const stripNoise = (q: string): string =>
+  q.replace(NOISE_WORDS, ' ').replace(/\s*,\s*,/g, ',').replace(/\s{2,}/g, ' ').replace(/^[\s,]+|[\s,]+$/g, '');
+
 const cache = new Map<string, { at: number; value: GeoResult[] }>();
 
 const cached = async (key: string, fn: () => Promise<GeoResult[]>): Promise<GeoResult[]> => {
@@ -76,13 +113,69 @@ const toResult = (f: MapboxFeature): GeoResult => ({
   lng: f.properties.coordinates.longitude,
 });
 
+// ---------------------------------------------------------------- Respaldo: Nominatim/OpenStreetMap
+// Mapbox a veces no tiene direcciones informales reales de Trujillo (urbanizaciones,
+// asentamientos humanos). Cuando da menos de 2 resultados, se completa con Nominatim,
+// sin costo (servidor público de OSM) pero con su política de uso: máx. 1 solicitud
+// por segundo y un User-Agent identificando la app.
+const NOMINATIM_BASE = process.env.NOMINATIM_URL || 'https://nominatim.openstreetmap.org';
+const NOMINATIM_USER_AGENT = process.env.NOMINATIM_USER_AGENT || 'ZenithApp-Trujillo/1.0 (delivery app)';
+let lastNominatimCall = 0;
+
+interface NominatimItem {
+  display_name: string;
+  lat: string;
+  lon: string;
+}
+
+const searchNominatim = async (q: string): Promise<GeoResult[]> => {
+  const wait = 1100 - (Date.now() - lastNominatimCall);
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+  lastNominatimCall = Date.now();
+
+  const url = `${NOMINATIM_BASE}/search?${new URLSearchParams({
+    q, format: 'jsonv2', countrycodes: 'pe', limit: '6',
+  })}`;
+  let res: Response;
+  try {
+    res = await fetch(url, { headers: { 'User-Agent': NOMINATIM_USER_AGENT }, signal: AbortSignal.timeout(8000) });
+  } catch {
+    return [];
+  }
+  if (!res.ok) return [];
+  const data = (await res.json().catch(() => null)) as NominatimItem[] | null;
+  if (!Array.isArray(data)) return [];
+  return data
+    .map((it) => ({ address: String(it.display_name || '').slice(0, 255), lat: Number(it.lat), lng: Number(it.lon) }))
+    .filter((r) => r.address && Number.isFinite(r.lat) && Number.isFinite(r.lng));
+};
+
 export const searchAddress = async (rawQuery: unknown): Promise<GeoResult[]> => {
-  const q = typeof rawQuery === 'string' ? rawQuery.trim().replace(/\s+/g, ' ').slice(0, 120) : '';
+  const raw = typeof rawQuery === 'string' ? rawQuery.trim().replace(/\s+/g, ' ').slice(0, 120) : '';
+  if (raw.length < 3) throw new HttpError(400, 'Escribe al menos 3 letras.');
+  const q = stripNoise(expandAliases(raw));
   if (q.length < 3) throw new HttpError(400, 'Escribe al menos 3 letras.');
+
   return cached(`s:${q.toLowerCase()}`, async () => {
-    const data = (await call('/forward', { q, country: 'pe', proximity: TRUJILLO_PROXIMITY, limit: '6' })) as MapboxFeatureCollection;
-    const features = Array.isArray(data?.features) ? data.features : [];
-    return features.map(toResult).filter((r) => Number.isFinite(r.lat) && Number.isFinite(r.lng));
+    let mapboxResults: GeoResult[] = [];
+    try {
+      const data = (await call('/forward', { q, country: 'pe', proximity: TRUJILLO_PROXIMITY, limit: '6' })) as MapboxFeatureCollection;
+      const features = Array.isArray(data?.features) ? data.features : [];
+      mapboxResults = features.map(toResult).filter((r) => Number.isFinite(r.lat) && Number.isFinite(r.lng));
+    } catch {
+      mapboxResults = []; // Mapbox falló (o cortó por el freno de gasto): se intenta igual con Nominatim.
+    }
+    if (mapboxResults.length >= 2) return mapboxResults;
+
+    const osmResults = await searchNominatim(q).catch(() => [] as GeoResult[]);
+    if (osmResults.length === 0) return mapboxResults;
+
+    const merged = [...mapboxResults];
+    for (const o of osmResults) {
+      const dup = merged.some((m) => Math.abs(m.lat - o.lat) < 0.0003 && Math.abs(m.lng - o.lng) < 0.0003);
+      if (!dup) merged.push(o);
+    }
+    return merged.slice(0, 6);
   });
 };
 

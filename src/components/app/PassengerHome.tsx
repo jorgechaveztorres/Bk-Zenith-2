@@ -373,8 +373,8 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
       </div>
 
       <Card>
-        <AddressPicker label="Recojo" value={origin} onChange={setOrigin} allowGps />
-        <AddressPicker label="Entrega" value={destination} onChange={setDestination} />
+        <AddressPicker label="Recojo" value={origin} onChange={setOrigin} allowGps onUseMap={() => setTapTarget('origin')} />
+        <AddressPicker label="Entrega" value={destination} onChange={setDestination} onUseMap={() => setTapTarget('destination')} />
 
         <div className="space-y-2">
           <p className="text-[10px] uppercase text-muted-light tracking-widest">Datos del envío (opcional)</p>

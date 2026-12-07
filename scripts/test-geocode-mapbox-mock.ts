@@ -45,10 +45,24 @@ const mockReverseResponse = {
 const mockEmptyResponse = { features: [] };
 
 let lastUrl = '';
+let nominatimCalls = 0;
+const qOf = (url: string): string => new URL(url).searchParams.get('q') || '';
 (globalThis as any).fetch = async (url: string) => {
   lastUrl = url;
+  if (url.includes('nominatim.openstreetmap.org')) {
+    nominatimCalls++;
+    if (qOf(url).includes('FALLBACK_TEST')) {
+      return {
+        ok: true,
+        json: async () => [
+          { display_name: 'Urbanización Primavera Mz A Lt 5, Trujillo, Perú', lat: '-8.1300', lon: '-79.0450' },
+        ],
+      } as Response;
+    }
+    return { ok: true, json: async () => [] } as Response;
+  }
   const body = url.includes('/forward')
-    ? url.includes('q=zzz_no_existe')
+    ? qOf(url).includes('zzz_no_existe') || qOf(url).includes('FALLBACK_TEST')
       ? mockEmptyResponse
       : mockForwardResponse
     : mockReverseResponse;
@@ -102,6 +116,26 @@ async function main() {
   (globalThis as any).fetch = async (...args: any[]) => { fetchCalls++; return realFetch(...args); };
   await searchAddress('Av España Trujillo'); // ya en caché de la llamada 1, no debería llamar fetch
   check('no llamó fetch (hit de caché)', fetchCalls === 0);
+
+  console.log('7) alias de Trujillo — UNT se expande antes de buscar');
+  const aliasResults = await searchAddress('UNT');
+  check('expandió UNT al nombre completo en la consulta a Mapbox', qOf(lastUrl).includes('Universidad Nacional de Trujillo'));
+  check('alias -> sigue devolviendo resultados', aliasResults.length === 2);
+
+  console.log('8) limpieza de Urb./Mz./Lt. — no estorban la búsqueda');
+  await searchAddress('Urb. Las Flores Mz. A Lt. 5');
+  const cleanedQ = qOf(lastUrl);
+  check('quitó "Urb."', !/urb/i.test(cleanedQ));
+  check('quitó "Mz."', !/\bmz\b/i.test(cleanedQ));
+  check('quitó "Lt."', !/\blt\b/i.test(cleanedQ));
+  check('conservó el resto de la dirección', cleanedQ.includes('Las Flores') && cleanedQ.includes('5'));
+
+  console.log('9) respaldo Nominatim — Mapbox sin resultados -> OpenStreetMap');
+  const callsBefore = nominatimCalls;
+  const fallback = await searchAddress('FALLBACK_TEST Urb. Primavera');
+  check('sí llamó a Nominatim (Mapbox no encontró nada)', nominatimCalls === callsBefore + 1);
+  check('devolvió el resultado de Nominatim', fallback.length === 1 && fallback[0].address.includes('Primavera'));
+  check('lat/lng vienen de Nominatim (parseados de string a number)', fallback[0].lat === -8.13 && fallback[0].lng === -79.045);
 
   console.log(`\nResultado: ${passed} OK, ${failed} fallas`);
   process.exit(failed > 0 ? 1 : 0);
