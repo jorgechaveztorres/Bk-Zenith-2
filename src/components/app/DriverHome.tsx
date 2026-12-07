@@ -135,19 +135,31 @@ export default function DriverHome({ user }: { user: ApiUser }) {
     };
   }, [online, hasRide, sendPresence]);
 
+  // Trae el pedido por su id (a diferencia de /rides/active, funciona aunque ya haya
+  // terminado) y, si terminó antes de tiempo (avería, emergencia, no pago), muestra la
+  // pantalla de "viaje terminado" en vez de hacerlo desaparecer sin explicación.
+  const refreshRide = useCallback(async (rideId: string) => {
+    try {
+      const r = await RidesApi.get(rideId);
+      if (ACTIVE_RIDE_STATUSES.includes(r.status)) {
+        // Si el viaje sigue activo pero ya no es de este conductor (ej. avería con
+        // trasbordo: se reasigna a otro motorizado), este conductor vuelve a "conectado".
+        setRide(r.driverId === user.id ? r : null);
+      } else {
+        setRide(null);
+        if (r.status === 'CANCELLED') setError('El cliente canceló el pedido.');
+        else setDone(r);
+      }
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  }, [user.id]);
+
   // ------------------------------------------------------------ Avisos
   useRealtime((ev) => {
     if (ev.type === 'offer' && online && !ride) void loadOffer();
     if (ev.type === 'offer.closed' && offer?.assignmentId === ev.assignmentId) setOffer(null);
-    if (ev.type === 'ride' && ride && ev.rideId === ride.id) {
-      void RidesApi.get(ride.id).then((r) => {
-        if (ACTIVE_RIDE_STATUSES.includes(r.status)) setRide(r);
-        else {
-          setRide(null);
-          if (r.status === 'CANCELLED') setError('El cliente canceló el pedido.');
-        }
-      }).catch(() => undefined);
-    }
+    if (ev.type === 'ride' && ride && ev.rideId === ride.id) void refreshRide(ride.id);
   });
 
   // Red de seguridad si el WebSocket está caído.
@@ -242,12 +254,21 @@ export default function DriverHome({ user }: { user: ApiUser }) {
   );
 
   if (done) {
+    const endedEarly = done.status === 'ENDED_EARLY';
     return (
       <Card>
-        <div className="flex items-center gap-3 text-primary">
-          <CheckCircle2 size={28} />
-          <h2 className="text-xl font-bold">Pedido entregado</h2>
+        <div className={`flex items-center gap-3 ${endedEarly ? 'text-zenith-error' : 'text-primary'}`}>
+          {endedEarly ? <X size={28} /> : <CheckCircle2 size={28} />}
+          <h2 className="text-xl font-bold">{endedEarly ? 'Viaje terminado antes de tiempo' : 'Pedido entregado'}</h2>
         </div>
+        {endedEarly && (
+          <p className="text-xs text-[#B8860B]">
+            {done.endReason === 'BREAKDOWN_NO_TRANSFER' ? 'No encontramos otro motorizado a tiempo tras tu avería. Se te pagó lo recorrido hasta ahí.'
+              : done.endReason === 'DRIVER_MEDICAL_EMERGENCY' ? 'Se registró tu emergencia de salud. Se te pagó lo recorrido hasta ahí.'
+              : done.endReason === 'PASSENGER_PAYMENT_REFUSAL' ? 'Se registró que el pasajero no quiso pagar. ZÉNITH te compensó lo recorrido y la deuda queda a cargo del pasajero.'
+              : 'El viaje terminó antes de llegar al destino. Se te pagó lo recorrido.'}
+          </p>
+        )}
         <Row label="Cobro" value={`${soles(done.price)} · ${PAYMENT_LABEL[done.paymentMethod] || done.paymentMethod}`} />
         <PrimaryButton onClick={() => setDone(null)}>Seguir recibiendo pedidos</PrimaryButton>
       </Card>
@@ -344,7 +365,7 @@ export default function DriverHome({ user }: { user: ApiUser }) {
         <RideChatSos
           rideId={ride.id} myUserId={user.id} fallbackLat={ride.origin.lat} fallbackLng={ride.origin.lng}
           orderType={ride.orderType} role="driver" rideStatus={ride.status} forgotItemStatus={ride.forgotItemStatus}
-          onRideChanged={() => void loadRide()}
+          onRideChanged={() => void refreshRide(ride.id)}
         />
       </div>
     );
