@@ -128,10 +128,7 @@ export default function App() {
       <header className="sticky top-0 z-[1000] bg-primary/95 backdrop-blur-xl border-b border-primary-soft">
         <div className="max-w-xl mx-auto px-5 h-16 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <svg width="26" height="20" viewBox="0 0 36 28" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-              <path d="M5 7H22L8 21H26" stroke="#FFFFFF" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
-              <path d="M13 21L29 5M29 5H23M29 5V11" stroke="#EFE6C8" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
+            <img src="/favicon.jpg" alt="" aria-hidden="true" className="w-7 h-7 rounded-lg" />
             <span className="font-bold text-lg tracking-tight">ZÉNITH</span>
           </div>
           {user && (

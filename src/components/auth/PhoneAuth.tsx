@@ -124,6 +124,7 @@ export default function PhoneAuth({ onSignedIn }: Props) {
   return (
     <div className="max-w-md mx-auto">
       <div className="text-center mb-8">
+        <img src="/favicon.jpg" alt="ZÉNITH" className="w-16 h-16 rounded-2xl mx-auto mb-3" />
         <h1 className="text-5xl font-bold tracking-tight text-on-primary">Zénith</h1>
         <p className="text-on-primary/70 text-[11px] uppercase tracking-[0.3em] mt-2">Delivery en Trujillo</p>
       </div>
