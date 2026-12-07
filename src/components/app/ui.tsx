@@ -1,5 +1,5 @@
 import React from 'react';
-import { Banknote } from 'lucide-react';
+import { Banknote, QrCode } from 'lucide-react';
 import type { ApiRideStatus } from '../../api/types';
 
 export const soles = (n: number) => `S/ ${n.toFixed(2)}`;
@@ -24,24 +24,26 @@ export const PAYMENT_LABEL: Record<string, string> = {
 
 /**
  * Insignia visual de cada medio de pago. No usamos los logos reales de Yape/Plin
- * (son marcas registradas de terceros); en su lugar, un color + inicial reconocibles
- * para que se distingan de un vistazo, igual que pide el dueño ("que se vean los iconos").
+ * (son marcas registradas de terceros sin autorización confirmada); en su lugar,
+ * un ícono genérico (no es la forma de ningún logo) con el color propio de cada
+ * marca, para que se distingan de un vistazo.
  */
-const PAYMENT_BADGE: Record<string, { bg: string; fg: string; letter?: string }> = {
-  cash: { bg: '#1E7A4A', fg: '#FFFFFF' },
-  yape: { bg: '#5B2A86', fg: '#FFFFFF', letter: 'Y' },
-  plin: { bg: '#00B4CC', fg: '#003B45', letter: 'P' },
+const PAYMENT_BADGE: Record<string, { bg: string; fg: string; Icon: typeof Banknote }> = {
+  cash: { bg: '#1E7A4A', fg: '#FFFFFF', Icon: Banknote },
+  yape: { bg: '#5B2A86', fg: '#FFFFFF', Icon: QrCode },
+  plin: { bg: '#00B4CC', fg: '#003B45', Icon: QrCode },
 };
 
 export function PaymentMethodIcon({ method, size = 22 }: { method: string; size?: number }) {
-  const badge = PAYMENT_BADGE[method] ?? { bg: '#6B7280', fg: '#FFFFFF' };
+  const badge = PAYMENT_BADGE[method] ?? { bg: '#6B7280', fg: '#FFFFFF', Icon: Banknote };
+  const { Icon } = badge;
   return (
     <span
-      className="inline-flex items-center justify-center rounded-full shrink-0 font-black"
-      style={{ width: size, height: size, backgroundColor: badge.bg, color: badge.fg, fontSize: size * 0.55 }}
+      className="inline-flex items-center justify-center rounded-full shrink-0"
+      style={{ width: size, height: size, backgroundColor: badge.bg, color: badge.fg }}
       aria-hidden="true"
     >
-      {badge.letter ?? <Banknote size={size * 0.6} />}
+      <Icon size={size * 0.6} />
     </span>
   );
 }
