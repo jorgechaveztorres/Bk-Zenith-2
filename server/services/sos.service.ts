@@ -15,12 +15,14 @@ export type EmergencyType =
   | 'ACCIDENTE' | 'ROBO_ASALTO' | 'ACOSO' | 'AVERIA_VEHICULO'
   | 'PROBLEMA_CON_CLIENTE' | 'PROBLEMA_CON_MOTORIZADO' | 'OTRO'
   // SOS del pasajero en TAXI (Fase 2): "no me siento segura" y "me siento amenazada".
-  | 'INSEGURIDAD' | 'AMENAZA' | 'EMERGENCIA_PASAJERO';
+  | 'INSEGURIDAD' | 'AMENAZA' | 'EMERGENCIA_PASAJERO'
+  // SOS del conductor en TAXI (Fase 3): emergencia de salud del motorizado.
+  | 'EMERGENCIA_MEDICA';
 
 const VALID_TYPES: EmergencyType[] = [
   'ACCIDENTE', 'ROBO_ASALTO', 'ACOSO', 'AVERIA_VEHICULO',
   'PROBLEMA_CON_CLIENTE', 'PROBLEMA_CON_MOTORIZADO', 'OTRO',
-  'INSEGURIDAD', 'AMENAZA', 'EMERGENCIA_PASAJERO',
+  'INSEGURIDAD', 'AMENAZA', 'EMERGENCIA_PASAJERO', 'EMERGENCIA_MEDICA',
 ];
 
 export interface SosEventView {

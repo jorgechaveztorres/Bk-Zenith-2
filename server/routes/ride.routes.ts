@@ -131,6 +131,22 @@ router.post('/:rideId/report-pressured-cancel', requireAppRole(['passenger']), h
   RideService.reportPressuredCancel(req.params.rideId, uid(req))
 , 201));
 
+// -------------------------------------------------- SOS del conductor en TAXI (Fase 3)
+/** "Avería/trasbordo": pausa el viaje y lo reasigna a otro motorizado sin perder al pasajero. */
+router.post('/:rideId/sos/breakdown-transfer', requireAppRole(['driver']), handle(async (req) => ({
+  ride: await RideService.requestBreakdownTransfer(req.params.rideId, uid(req)),
+})));
+
+/** Emergencia de salud del conductor: termina el viaje donde esté, cobra solo lo recorrido. */
+router.post('/:rideId/sos/driver-medical-emergency', requireAppRole(['driver']), handle(async (req) => ({
+  ride: await RideService.driverMedicalEmergencyEnd(req.params.rideId, uid(req), req.body?.comment),
+})));
+
+/** El pasajero se niega a pagar: termina el viaje donde esté; la deuda queda del pasajero. */
+router.post('/:rideId/sos/payment-refusal', requireAppRole(['driver']), handle(async (req) => ({
+  ride: await RideService.reportPaymentRefusal(req.params.rideId, uid(req), req.body?.comment),
+})));
+
 // --------------------------------------------------------- Chat del pedido
 router.get('/:rideId/chat/messages', requireAppRole(['passenger', 'driver']), handle(async (req) =>
   ChatService.list(req.params.rideId, uid(req), false)

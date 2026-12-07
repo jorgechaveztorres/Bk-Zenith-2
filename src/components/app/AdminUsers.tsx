@@ -63,6 +63,15 @@ export default function AdminUsers() {
       .finally(() => setBusyId(null));
   };
 
+  const resolveDebt = (userId: string) => {
+    setBusyId(userId);
+    setError('');
+    AdminApi.resolveDebt(userId)
+      .then(() => load(role, search, blockedOnly))
+      .catch((err) => setError(errorMessage(err)))
+      .finally(() => setBusyId(null));
+  };
+
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-3 gap-1 text-[9px] uppercase font-bold">
@@ -122,6 +131,11 @@ export default function AdminUsers() {
               <Row label="KYC" value={u.kycStatus} />
               {u.pendingDebt > 0 && <Row label="Deuda pendiente" value={`S/ ${u.pendingDebt.toFixed(2)}`} />}
               <Row label="Registrado" value={new Date(u.createdAt).toLocaleDateString('es-PE', { day: '2-digit', month: 'short', year: 'numeric' })} />
+              {u.pendingDebt > 0 && (
+                <GhostButton busy={busyId === u.id} onClick={() => resolveDebt(u.id)}>
+                  Marcar deuda como resuelta (pagó, o no corresponde cobrarla)
+                </GhostButton>
+              )}
 
               {blocking === u.id ? (
                 <div className="space-y-2">

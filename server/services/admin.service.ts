@@ -308,6 +308,25 @@ export class AdminService {
     }));
   }
 
+  /**
+   * Soporte resuelve la deuda de un pasajero (pagó, o se determinó que no corresponde
+   * cobrarla) — libera el pending_debt para que pueda volver a pedir viajes.
+   * (Fase 3 SOS conductor: "pasajero no quiere pagar".)
+   */
+  static async resolvePendingDebt(userId: string, adminId: string, note?: string): Promise<UserAccountView> {
+    const pool = getPool();
+    const [res] = await pool.execute(
+      `UPDATE users SET pending_debt = 0, pending_debt_reason = NULL WHERE id = ?`, [userId]
+    );
+    if ((res as { affectedRows: number }).affectedRows === 0) throw new HttpError(404, 'Usuario no encontrado.');
+    await audit(adminId, 'USER_DEBT_RESOLVED', userId, { note: note?.trim() || null });
+    const [rows] = await pool.query<RowDataPacket[]>(
+      `SELECT id, full_name, email, phone, dni, role, is_blocked, kyc_status, rating, pending_debt, created_at FROM users WHERE id = ?`,
+      [userId]
+    );
+    return toUserView(rows[0]);
+  }
+
   static async unblockUser(userId: string, adminId: string): Promise<UserAccountView> {
     const pool = getPool();
     const [res] = await pool.execute(`UPDATE users SET is_blocked = 0 WHERE id = ? AND is_admin = 0`, [userId]);

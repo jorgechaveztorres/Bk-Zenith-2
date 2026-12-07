@@ -22,9 +22,13 @@ const TYPE_LABEL: Record<string, string> = {
   PROBLEMA_CON_CLIENTE: 'Problema con el cliente',
   PROBLEMA_CON_MOTORIZADO: 'Problema con el motorizado',
   OTRO: 'Otro',
+  INSEGURIDAD: 'No se siente segura/o (pasajero)',
+  AMENAZA: 'Se siente amenazada/o',
+  EMERGENCIA_PASAJERO: 'Emergencia del pasajero',
+  EMERGENCIA_MEDICA: 'Emergencia de salud del conductor',
 };
 
-const ROLE_LABEL: Record<string, string> = { SOLICITANTE: 'Cliente', MOTORIZADO: 'Motorizado' };
+const ROLE_LABEL: Record<string, string> = { SOLICITANTE: 'Cliente', MOTORIZADO: 'Motorizado', SYSTEM: 'Sistema' };
 
 export default function AdminSos() {
   const [tab, setTab] = useState<'PENDING' | 'RESOLVED'>('PENDING');

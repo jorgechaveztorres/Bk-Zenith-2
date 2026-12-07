@@ -52,9 +52,9 @@ function ThreadView({ rideId, onBack }: { rideId: string; onBack: () => void }) 
           {messages.length === 0 && !loading ? (
             <p className="text-sm text-muted-light text-center">Sin mensajes.</p>
           ) : messages.map((m) => (
-            <div key={m.id} className={`rounded-zn-md px-3 py-2 text-xs max-w-[85%] ${m.senderRole === 'SOLICITANTE' ? 'bg-surface-warm self-start' : 'bg-primary/10 ml-auto'}`}>
+            <div key={m.id} className={`rounded-zn-md px-3 py-2 text-xs max-w-[85%] ${m.senderRole === 'SOLICITANTE' ? 'bg-surface-warm self-start' : m.senderRole === 'SYSTEM' ? 'bg-muted-light/20 mx-auto text-center' : 'bg-primary/10 ml-auto'}`}>
               <p className="font-bold text-[10px] uppercase text-muted-light">
-                {m.senderRole === 'SOLICITANTE' ? 'Cliente' : 'Conductor'} · {m.senderName || '—'}
+                {m.senderRole === 'SOLICITANTE' ? 'Cliente' : m.senderRole === 'SYSTEM' ? 'Sistema' : 'Conductor'} · {m.senderName || '—'}
               </p>
               <p className="text-on-surface">{m.message}</p>
               <p className="text-[9px] text-muted-light">{new Date(m.createdAt).toLocaleString('es-PE')}</p>

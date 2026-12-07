@@ -54,7 +54,8 @@ export class DispatchService {
     const result = await withTransaction(async (conn): Promise<DispatchCycleResult> => {
       notices.length = 0; // si la transacción se reintenta, no duplicar avisos
       const [rides] = await conn.query<RowDataPacket[]>(
-        `SELECT id, status, passenger_id, origin_lat, origin_lng, order_type, search_expires_at <= NOW(3) AS search_over
+        `SELECT id, status, passenger_id, origin_lat, origin_lng, order_type, paused_reason, transfer_leg1_fare,
+                search_expires_at <= NOW(3) AS search_over
          FROM rides WHERE id = ? FOR UPDATE`,
         [rideId]
       );
@@ -96,6 +97,32 @@ export class DispatchService {
       }
 
       if (Number(ride.search_over)) {
+        // Caso especial: este pedido no es una búsqueda nueva, es un trasbordo por
+        // avería (Fase 3 SOS conductor) — nadie lo tomó a tiempo, así que no puede
+        // quedar EXPIRED (eso es gratis). Se cierra como ENDED_EARLY cobrando solo
+        // lo que ya se le cobró/pagó al primer motorizado (transfer_leg1_fare).
+        if (String(ride.paused_reason) === 'BREAKDOWN_TRANSFER') {
+          const leg1Fare = Number(ride.transfer_leg1_fare || 0);
+          await conn.execute(
+            `UPDATE rides SET status = 'ENDED_EARLY', end_reason = 'BREAKDOWN_NO_TRANSFER',
+               paused_at = NULL, paused_reason = NULL, protected_price = ?, extra_stop_fee = 0,
+               solicitude_status = 'COMPLETED', completed_at = NOW(3) WHERE id = ?`,
+            [leg1Fare, rideId]
+          );
+          await conn.execute(
+            `INSERT INTO operational_events (ride_id, actor_role, actor_id, action, result)
+             VALUES (?, 'SYSTEM', 'system', 'RIDE_ENDED_BREAKDOWN_NO_TRANSFER', 'OK')`,
+            [rideId]
+          );
+          await conn.execute(
+            `INSERT INTO chat_messages (ride_id, sender_id, sender_name, sender_role, message)
+             VALUES (?, 'system', 'ZÉNITH', 'SYSTEM', 'No encontramos otro motorizado a tiempo. Tu viaje quedó cerrado cobrando solo lo ya recorrido; lo sentimos mucho.')`,
+            [rideId]
+          );
+          await logDispatch(conn, rideId, 'SEARCH_EXPIRED', 'Trasbordo por avería sin motorizado disponible; viaje cerrado prorrateado.');
+          notices.push({ userId: String(ride.passenger_id), event: { type: 'ride', rideId, status: 'ENDED_EARLY' } });
+          return { dispatched: false, rideId, status: 'EXPIRED' };
+        }
         await conn.execute(`UPDATE rides SET status = 'EXPIRED', solicitude_status = 'CLOSED' WHERE id = ?`, [rideId]);
         await logDispatch(conn, rideId, 'SEARCH_EXPIRED', 'Nadie aceptó el pedido dentro del tiempo de búsqueda.');
         notices.push({ userId: String(ride.passenger_id), event: { type: 'ride', rideId, status: 'EXPIRED' } });

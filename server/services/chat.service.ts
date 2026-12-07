@@ -16,7 +16,7 @@ export interface ChatMessageView {
   rideId: string;
   senderId: string;
   senderName: string | null;
-  senderRole: 'SOLICITANTE' | 'MOTORIZADO';
+  senderRole: 'SOLICITANTE' | 'MOTORIZADO' | 'SYSTEM';
   message: string;
   createdAt: string;
 }
@@ -33,7 +33,7 @@ const toView = (r: RowDataPacket): ChatMessageView => ({
   rideId: String(r.ride_id),
   senderId: String(r.sender_id),
   senderName: r.sender_name ?? null,
-  senderRole: r.sender_role as 'SOLICITANTE' | 'MOTORIZADO',
+  senderRole: r.sender_role as 'SOLICITANTE' | 'MOTORIZADO' | 'SYSTEM',
   message: String(r.message),
   createdAt: toIso(r.created_at),
 });

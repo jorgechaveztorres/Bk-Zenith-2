@@ -207,7 +207,13 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
         )}
         {finished.status === 'ENDED_EARLY' && (
           <p className="text-xs text-[#B8860B]">
-            El viaje terminó antes de llegar {finished.endReason === 'EMERGENCY' ? 'por tu emergencia' : 'porque el conductor no pudo regresar por lo que olvidaste'}. Se cobró solo lo recorrido.
+            El viaje terminó antes de llegar {
+              finished.endReason === 'EMERGENCY' ? 'por tu emergencia'
+                : finished.endReason === 'BREAKDOWN_NO_TRANSFER' ? 'porque no encontramos otro motorizado a tiempo tras la avería del conductor'
+                : finished.endReason === 'DRIVER_MEDICAL_EMERGENCY' ? 'por una emergencia de salud del conductor'
+                : finished.endReason === 'PASSENGER_PAYMENT_REFUSAL' ? 'por un problema de pago'
+                : 'porque el conductor no pudo regresar por lo que olvidaste'
+            }. Se cobró solo lo recorrido.
           </p>
         )}
         {finished.extraStopFee > 0 && (

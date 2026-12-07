@@ -108,7 +108,7 @@ export interface ApiChatMessage {
   rideId: string;
   senderId: string;
   senderName: string | null;
-  senderRole: 'SOLICITANTE' | 'MOTORIZADO';
+  senderRole: 'SOLICITANTE' | 'MOTORIZADO' | 'SYSTEM';
   message: string;
   createdAt: string;
 }
@@ -218,7 +218,7 @@ export interface ApiChatThread {
 export type EmergencyType =
   | 'ACCIDENTE' | 'ROBO_ASALTO' | 'ACOSO' | 'AVERIA_VEHICULO'
   | 'PROBLEMA_CON_CLIENTE' | 'PROBLEMA_CON_MOTORIZADO' | 'OTRO'
-  | 'INSEGURIDAD' | 'AMENAZA' | 'EMERGENCIA_PASAJERO';
+  | 'INSEGURIDAD' | 'AMENAZA' | 'EMERGENCIA_PASAJERO' | 'EMERGENCIA_MEDICA';
 
 export interface ApiSosEvent {
   id: string;
@@ -355,8 +355,8 @@ export interface ApiRide {
   cancelReason: string | null;
   cancellationFee: number;
   cancellationFeeReason: 'EN_ROUTE' | 'ARRIVED' | 'NO_SHOW' | null;
-  endReason: 'EMERGENCY' | 'FORGOT_ITEM_DECLINED' | null;
-  pausedReason: 'FORGOT_ITEM' | null;
+  endReason: 'EMERGENCY' | 'FORGOT_ITEM_DECLINED' | 'BREAKDOWN_NO_TRANSFER' | 'DRIVER_MEDICAL_EMERGENCY' | 'PASSENGER_PAYMENT_REFUSAL' | null;
+  pausedReason: 'FORGOT_ITEM' | 'BREAKDOWN_TRANSFER' | null;
   forgotItemStatus: 'NONE' | 'PENDING_DRIVER' | 'ACCEPTED' | 'DECLINED';
   extraStopFee: number;
   /** Solo para el cliente, mientras el código de recojo sirve. */

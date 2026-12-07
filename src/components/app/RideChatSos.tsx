@@ -58,7 +58,10 @@ export default function RideChatSos({
   const [sosSent, setSosSent] = useState(false);
   const [threatMode, setThreatMode] = useState(false);
   const [pressuredSent, setPressuredSent] = useState(false);
+  const [paymentRefusalSent, setPaymentRefusalSent] = useState(false);
+  const [confirmingPaymentRefusal, setConfirmingPaymentRefusal] = useState(false);
   const isTaxiPassenger = role === 'passenger' && orderType === 'TAXI';
+  const isTaxiDriver = role === 'driver' && orderType === 'TAXI';
 
   const load = useCallback(async () => {
     try {
@@ -169,6 +172,48 @@ export default function RideChatSos({
     }
   };
 
+  const breakdownTransfer = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await RidesApi.breakdownTransfer(rideId);
+      setOpen(null);
+      onRideChanged?.();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const driverMedicalEmergencyEnd = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await RidesApi.driverMedicalEmergency(rideId);
+      setOpen(null);
+      onRideChanged?.();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirmPaymentRefusal = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await RidesApi.reportPaymentRefusal(rideId);
+      setPaymentRefusalSent(true);
+      onRideChanged?.();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-2">
       {role === 'driver' && orderType === 'TAXI' && forgotItemStatus === 'PENDING_DRIVER' && (
@@ -241,7 +286,57 @@ export default function RideChatSos({
 
       {open === 'sos' && (
         <div className="bg-error-container border border-zenith-error/30 rounded-zn-md p-3 space-y-2">
-          {isTaxiPassenger ? (
+          {isTaxiDriver ? (
+            threatMode ? (
+              <div className="space-y-2">
+                <p className="text-xs font-semibold text-on-error-container">Soporte ya fue avisado con tu ubicación en vivo.</p>
+                <a href="tel:105" className="flex items-center justify-center gap-2 bg-zenith-error text-on-zenith-error rounded-zn-md py-2.5 text-xs font-semibold">
+                  <PhoneCall size={14} />Llamar 105 (Policía)
+                </a>
+              </div>
+            ) : paymentRefusalSent ? (
+              <div className="flex items-start gap-2 text-on-error-container">
+                <CheckCircle2 size={16} className="shrink-0 mt-0.5" />
+                <p className="text-xs">Viaje cerrado. El reporte quedó registrado y la deuda queda a nombre del pasajero, no tuya.</p>
+              </div>
+            ) : confirmingPaymentRefusal ? (
+              <div className="space-y-2">
+                <p className="text-xs text-on-error-container">
+                  Esto termina el viaje donde estás ahora mismo y cobra solo lo recorrido. A ti te pagamos igual; la deuda
+                  queda a nombre del pasajero, no tuya. ¿Confirmas?
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <GhostButton type="button" disabled={busy} onClick={() => setConfirmingPaymentRefusal(false)}>Cancelar</GhostButton>
+                  <GhostButton type="button" disabled={busy} className="!border-zenith-error/40 !text-zenith-error" onClick={confirmPaymentRefusal}>
+                    Sí, confirmar
+                  </GhostButton>
+                </div>
+              </div>
+            ) : (
+              <>
+                <p className="text-xs text-on-error-container">¿Qué está pasando?</p>
+                <div className="grid grid-cols-1 gap-1.5">
+                  <GhostButton type="button" disabled={busy} className="!border-zenith-error/40 !text-on-error-container !text-xs !py-2.5" onClick={breakdownTransfer}>
+                    Avería / necesito un trasbordo
+                  </GhostButton>
+                  <GhostButton type="button" disabled={busy} className="!border-zenith-error/40 !text-on-error-container !text-xs !py-2.5" onClick={driverMedicalEmergencyEnd}>
+                    Tengo una emergencia de salud
+                  </GhostButton>
+                  <GhostButton
+                    type="button"
+                    disabled={busy}
+                    className="!border-zenith-error !text-on-zenith-error !bg-zenith-error !text-xs !py-2.5"
+                    onClick={() => { void reportSosAlert('AMENAZA'); setThreatMode(true); }}
+                  >
+                    <ShieldAlert size={14} className="inline mr-1" />El pasajero me amenaza (SOS)
+                  </GhostButton>
+                  <GhostButton type="button" disabled={busy} className="!border-zenith-error/40 !text-on-error-container !text-xs !py-2.5" onClick={() => setConfirmingPaymentRefusal(true)}>
+                    El pasajero no quiere pagar
+                  </GhostButton>
+                </div>
+              </>
+            )
+          ) : isTaxiPassenger ? (
             threatMode ? (
               <div className="space-y-2">
                 <p className="text-xs font-semibold text-on-error-container">Soporte y tu contacto ya fueron avisados con tu ubicación en vivo.</p>

@@ -144,8 +144,8 @@ export interface RideView {
   cancelReason: string | null;
   cancellationFee: number;
   cancellationFeeReason: 'EN_ROUTE' | 'ARRIVED' | 'NO_SHOW' | null;
-  endReason: 'EMERGENCY' | 'FORGOT_ITEM_DECLINED' | null;
-  pausedReason: 'FORGOT_ITEM' | null;
+  endReason: 'EMERGENCY' | 'FORGOT_ITEM_DECLINED' | 'BREAKDOWN_NO_TRANSFER' | 'DRIVER_MEDICAL_EMERGENCY' | 'PASSENGER_PAYMENT_REFUSAL' | null;
+  pausedReason: 'FORGOT_ITEM' | 'BREAKDOWN_TRANSFER' | null;
   forgotItemStatus: 'NONE' | 'PENDING_DRIVER' | 'ACCEPTED' | 'DECLINED';
   extraStopFee: number;
   isEntrepreneurDelivery: boolean;
@@ -293,12 +293,15 @@ export class RideService {
       if (active[0]) throw new HttpError(409, 'Ya tienes un pedido en curso.');
 
       const [users] = await conn.query<RowDataPacket[]>(
-        'SELECT full_name, phone, is_blocked, blocked_until FROM users WHERE id = ?', [input.passengerId]
+        'SELECT full_name, phone, is_blocked, blocked_until, pending_debt FROM users WHERE id = ?', [input.passengerId]
       );
       const user = users[0];
       if (!user || user.is_blocked) throw new HttpError(403, 'Cuenta no disponible.');
       if (user.blocked_until && new Date(user.blocked_until).getTime() > Date.now()) {
         throw new HttpError(403, 'Tu cuenta está bloqueada temporalmente por cancelaciones repetidas. Intenta más tarde o contacta a soporte.');
+      }
+      if (Number(user.pending_debt) > 0) {
+        throw new HttpError(403, `Tienes una deuda pendiente de S/ ${Number(user.pending_debt).toFixed(2)} por un pedido anterior no pagado. Contacta a soporte para resolverla.`);
       }
 
       let entrepreneurQrPath: string | null = null;
@@ -767,18 +770,32 @@ export class RideService {
    * posición GPS conocida del conductor), nunca más que la tarifa protegida completa,
    * con piso en la tarifa mínima de taxi. Deja al conductor disponible de inmediato.
    */
-  private static async endRideEarly(
-    conn: PoolConnection, ride: RowDataPacket, reason: 'EMERGENCY' | 'FORGOT_ITEM_DECLINED'
-  ): Promise<number> {
-    const rideId = String(ride.id);
-    const driverId = ride.driver_id ? String(ride.driver_id) : null;
+  /**
+   * Calcula la tarifa prorrateada hasta la última posición GPS conocida del
+   * conductor. `transfer_base_km` suma los km ya recorridos en un trasbordo
+   * previo (si lo hubo), para que el prorrateo siga sumando sobre el trayecto
+   * COMPLETO del pasajero y no solo sobre el tramo del conductor actual.
+   */
+  private static proratedFareSoFar(ride: RowDataPacket): { fraction: number; totalKm: number; baseKm: number } {
     const totalKm = ride.distance_km !== null ? Number(ride.distance_km) : 0;
     const driverLat = ride.driver_lat === null || ride.driver_lat === undefined ? null : Number(ride.driver_lat);
     const driverLng = ride.driver_lng === null || ride.driver_lng === undefined ? null : Number(ride.driver_lng);
-    const traveledKm = driverLat !== null && driverLng !== null
+    const legKm = driverLat !== null && driverLng !== null
       ? getGeodesicDistance(Number(ride.origin_lat), Number(ride.origin_lng), driverLat, driverLng)
       : 0;
-    const fraction = totalKm > 0 ? Math.min(1, Math.max(0, traveledKm / totalKm)) : 0;
+    const baseKm = Number(ride.transfer_base_km || 0) + legKm;
+    const fraction = totalKm > 0 ? Math.min(1, Math.max(0, baseKm / totalKm)) : 0;
+    return { fraction, totalKm, baseKm };
+  }
+
+  private static async endRideEarly(
+    conn: PoolConnection, ride: RowDataPacket,
+    reason: 'EMERGENCY' | 'FORGOT_ITEM_DECLINED' | 'BREAKDOWN_NO_TRANSFER' | 'DRIVER_MEDICAL_EMERGENCY' | 'PASSENGER_PAYMENT_REFUSAL',
+    opts: { skipDriverPayout?: boolean } = {}
+  ): Promise<number> {
+    const rideId = String(ride.id);
+    const driverId = ride.driver_id ? String(ride.driver_id) : null;
+    const { fraction } = RideService.proratedFareSoFar(ride);
     const taxiMin = await getNumberSetting('taxi_min', 6.00);
     const protectedPrice = Number(ride.protected_price) + Number(ride.extra_stop_fee || 0);
     const proratedFare = Math.min(protectedPrice, Math.max(taxiMin, Number((protectedPrice * fraction).toFixed(2))));
@@ -790,7 +807,11 @@ export class RideService {
     );
     if (driverId) {
       await conn.execute(`UPDATE drivers_online SET status = 'AVAILABLE', current_ride_id = NULL WHERE driver_id = ?`, [driverId]);
-      await WalletService.chargeRideCommission(conn, rideId, driverId, proratedFare, String(ride.order_type));
+      // En "pasajero no quiere pagar" el conductor cobra igual: la deuda queda del
+      // lado del pasajero (pending_debt), nunca se le descuenta al conductor.
+      if (!opts.skipDriverPayout) {
+        await WalletService.chargeRideCommission(conn, rideId, driverId, proratedFare, String(ride.order_type));
+      }
     }
     return proratedFare;
   }
@@ -906,5 +927,129 @@ export class RideService {
       await event(conn, rideId, 'SOLICITANTE', passengerId, 'DRIVER_PRESSURED_CANCEL_REPORTED');
       return { reportCount, suspended };
     });
+  }
+
+  /**
+   * El conductor (TAXI, viaje en curso) reporta avería/trasbordo: el viaje se
+   * pausa, se avisa al pasajero por el chat, y vuelve a SEARCHING_DRIVER desde
+   * el punto GPS actual (no desde el origen) para que otro motorizado lo tome
+   * SIN que el pasajero pierda su pedido ni la tarifa ya acordada. Al conductor
+   * que se averió se le paga su tramo (prorrateado) de inmediato. Si nadie toma
+   * el trasbordo antes de que venza la búsqueda, dispatch.service.ts cierra el
+   * viaje como ENDED_EARLY/BREAKDOWN_NO_TRANSFER (ver ese archivo).
+   */
+  static async requestBreakdownTransfer(rideId: string, driverId: string): Promise<RideView> {
+    const view = await withTransaction(async (conn) => {
+      const ride = await lockRide(conn, rideId);
+      if (String(ride.order_type) !== 'TAXI') throw new HttpError(400, 'Esta opción es solo para viajes TAXI.');
+      if (ride.driver_id !== driverId) throw new HttpError(403, 'Este pedido no es tuyo.');
+      if (ride.status !== 'IN_PROGRESS') throw new HttpError(400, 'Solo puedes hacer esto con el viaje en curso.');
+
+      const { baseKm } = RideService.proratedFareSoFar(ride);
+      const totalKm = ride.distance_km !== null ? Number(ride.distance_km) : 0;
+      const fraction = totalKm > 0 ? Math.min(1, Math.max(0, baseKm / totalKm)) : 0;
+      const protectedPrice = Number(ride.protected_price) + Number(ride.extra_stop_fee || 0);
+      const leg1Fare = Math.min(protectedPrice, Math.max(0, Number((protectedPrice * fraction).toFixed(2))));
+      const driverLat = ride.driver_lat === null || ride.driver_lat === undefined ? Number(ride.origin_lat) : Number(ride.driver_lat);
+      const driverLng = ride.driver_lng === null || ride.driver_lng === undefined ? Number(ride.origin_lng) : Number(ride.driver_lng);
+
+      const searchSeconds = await getNumberSetting('search_timeout_seconds', 300);
+      const otpMinutes = await getNumberSetting('pickup_otp_minutes', 60);
+      const newOtpCode = crypto.randomInt(1000, 10000).toString();
+
+      await conn.execute(
+        `UPDATE rides SET status = 'SEARCHING_DRIVER', solicitude_status = 'REQUESTED', transit_status = NULL,
+           paused_at = NOW(3), paused_reason = 'BREAKDOWN_TRANSFER',
+           origin_lat = ?, origin_lng = ?, origin_address = 'Punto de trasbordo (avería del motorizado anterior)',
+           transfer_base_km = ?, transfer_leg1_driver_id = ?, transfer_leg1_fare = ?,
+           driver_id = NULL, driver_name = NULL, driver_phone = NULL, accepted_at = NULL,
+           otp_code = ?, otp_hash = ?, otp_attempts = 0, otp_verified = 0,
+           otp_expires_at = NOW(3) + INTERVAL ? MINUTE, search_expires_at = NOW(3) + INTERVAL ? SECOND
+         WHERE id = ?`,
+        [driverLat, driverLng, baseKm, driverId, leg1Fare,
+          newOtpCode, hashOtp(rideId, newOtpCode), otpMinutes, searchSeconds, rideId]
+      );
+      await conn.execute(`UPDATE drivers_online SET status = 'OFFLINE', current_ride_id = NULL WHERE driver_id = ?`, [driverId]);
+      if (leg1Fare > 0) {
+        await WalletService.chargeRideCommission(conn, rideId, driverId, leg1Fare, 'TAXI');
+      }
+      await conn.execute(
+        `INSERT INTO chat_messages (ride_id, sender_id, sender_name, sender_role, message)
+         VALUES (?, 'system', 'ZÉNITH', 'SYSTEM', 'Tu conductor tuvo un problema mecánico y no puede continuar. Estamos buscando otro motorizado para seguir tu viaje, sin costo adicional.')`,
+        [rideId]
+      );
+      await event(conn, rideId, 'MOTORIZADO', driverId, 'RIDE_BREAKDOWN_TRANSFER_REQUESTED');
+      const [rows] = await conn.query<RowDataPacket[]>('SELECT * FROM rides WHERE id = ?', [rideId]);
+      return toRideView(rows[0]);
+    });
+    notify(rideNotices(view));
+    DispatchService.runDispatchCycle(rideId).catch((err) =>
+      console.error('[DISPATCH] No se pudo iniciar el trasbordo:', (err as Error).message)
+    );
+    return view;
+  }
+
+  /**
+   * El conductor (TAXI, viaje en curso) declara una emergencia de salud propia:
+   * el viaje termina donde esté, se cobra solo lo recorrido (igual que la
+   * emergencia del pasajero, Fase 2), y queda registrado para soporte.
+   */
+  static async driverMedicalEmergencyEnd(rideId: string, driverId: string, comment: unknown): Promise<RideView> {
+    const view = await withTransaction(async (conn) => {
+      const ride = await lockRide(conn, rideId);
+      if (String(ride.order_type) !== 'TAXI') throw new HttpError(400, 'Esta opción es solo para viajes TAXI.');
+      if (ride.driver_id !== driverId) throw new HttpError(403, 'Este pedido no es tuyo.');
+      if (ride.status !== 'IN_PROGRESS') throw new HttpError(400, 'Solo puedes hacer esto con el viaje en curso.');
+
+      await RideService.endRideEarly(conn, ride, 'DRIVER_MEDICAL_EMERGENCY');
+      await conn.execute(
+        `INSERT INTO emergency_events (ride_id, user_id, user_role, emergency_type, lat, lng, comment)
+         VALUES (?, ?, 'MOTORIZADO', 'EMERGENCIA_MEDICA', ?, ?, ?)`,
+        [rideId, driverId, Number(ride.driver_lat ?? ride.origin_lat), Number(ride.driver_lng ?? ride.origin_lng), cleanText(comment, 500) ?? null]
+      );
+      await event(conn, rideId, 'MOTORIZADO', driverId, 'RIDE_ENDED_DRIVER_EMERGENCY');
+      const [rows] = await conn.query<RowDataPacket[]>('SELECT * FROM rides WHERE id = ?', [rideId]);
+      return toRideView(rows[0]);
+    });
+    notify(rideNotices(view));
+    return view;
+  }
+
+  /**
+   * El conductor (TAXI, viaje en curso) reporta que el pasajero se niega a pagar.
+   * El viaje termina donde esté (tarifa prorrateada, igual fórmula que las otras
+   * emergencias). Al conductor se le paga igual (compensación ZÉNITH, no se le
+   * cobra comisión sobre algo que nunca cobró). La deuda queda del PASAJERO
+   * (pending_debt): no puede pedir otro viaje hasta pagar o que soporte lo resuelva.
+   */
+  static async reportPaymentRefusal(rideId: string, driverId: string, comment: unknown): Promise<RideView> {
+    const view = await withTransaction(async (conn) => {
+      const ride = await lockRide(conn, rideId);
+      if (String(ride.order_type) !== 'TAXI') throw new HttpError(400, 'Esta opción es solo para viajes TAXI.');
+      if (ride.driver_id !== driverId) throw new HttpError(403, 'Este pedido no es tuyo.');
+      if (ride.status !== 'IN_PROGRESS') throw new HttpError(400, 'Solo puedes hacer esto con el viaje en curso.');
+      const passengerId = String(ride.passenger_id);
+
+      const proratedFare = await RideService.endRideEarly(conn, ride, 'PASSENGER_PAYMENT_REFUSAL', { skipDriverPayout: true });
+      await WalletService.compensateDriver(conn, driverId, rideId, proratedFare, 'Pasajero no pagó — compensación ZÉNITH');
+      await conn.execute(
+        `INSERT INTO driver_payment_refusal_reports (id, driver_id, passenger_id, ride_id, amount) VALUES (?, ?, ?, ?, ?)`,
+        [crypto.randomUUID(), driverId, passengerId, rideId, proratedFare]
+      );
+      await conn.execute(
+        `UPDATE users SET pending_debt = pending_debt + ?, pending_debt_reason = ? WHERE id = ?`,
+        [proratedFare, `No pagó el pedido #${rideId.slice(0, 8)} (S/ ${proratedFare.toFixed(2)})`, passengerId]
+      );
+      await conn.execute(
+        `INSERT INTO emergency_events (ride_id, user_id, user_role, emergency_type, lat, lng, comment)
+         VALUES (?, ?, 'MOTORIZADO', 'PROBLEMA_CON_CLIENTE', ?, ?, ?)`,
+        [rideId, driverId, Number(ride.driver_lat ?? ride.origin_lat), Number(ride.driver_lng ?? ride.origin_lng), cleanText(comment, 500) ?? `Se negó a pagar S/ ${proratedFare.toFixed(2)}`]
+      );
+      await event(conn, rideId, 'MOTORIZADO', driverId, 'PASSENGER_PAYMENT_REFUSAL_REPORTED');
+      const [rows] = await conn.query<RowDataPacket[]>('SELECT * FROM rides WHERE id = ?', [rideId]);
+      return toRideView(rows[0]);
+    });
+    notify(rideNotices(view));
+    return view;
   }
 }

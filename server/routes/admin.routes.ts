@@ -65,6 +65,11 @@ router.post('/users/:id/unblock', handle(async (req) => ({
   user: await AdminService.unblockUser(req.params.id, uid(req)),
 })));
 
+/** "Pasajero no quiere pagar" (Fase 3 SOS conductor): soporte resuelve la deuda pendiente. */
+router.post('/users/:id/resolve-debt', handle(async (req) => ({
+  user: await AdminService.resolvePendingDebt(req.params.id, uid(req), req.body?.note),
+})));
+
 // --------------------------------------------------------------- Seguimiento GPS en vivo
 router.get('/drivers/live', handle(async () => ({
   drivers: await AdminService.listLiveDrivers(),

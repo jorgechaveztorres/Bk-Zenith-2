@@ -129,6 +129,15 @@ export const RidesApi = {
   /** El pasajero reporta que el conductor le pidió cancelar (-20 puntos de conducta al conductor). */
   reportPressuredCancel: (rideId: string) =>
     api<{ reportCount: number; suspended: boolean }>('POST', `/rides/${encodeURIComponent(rideId)}/report-pressured-cancel`),
+  /** SOS conductor en TAXI (Fase 3): "avería/trasbordo" — reasigna el viaje a otro motorizado. */
+  breakdownTransfer: async (rideId: string) =>
+    (await api<{ ride: ApiRide }>('POST', `/rides/${encodeURIComponent(rideId)}/sos/breakdown-transfer`)).ride,
+  /** SOS conductor en TAXI: emergencia de salud propia — termina el viaje donde esté. */
+  driverMedicalEmergency: async (rideId: string, comment?: string) =>
+    (await api<{ ride: ApiRide }>('POST', `/rides/${encodeURIComponent(rideId)}/sos/driver-medical-emergency`, { comment })).ride,
+  /** SOS conductor en TAXI: "el pasajero no quiere pagar" — termina el viaje; la deuda queda del pasajero. */
+  reportPaymentRefusal: async (rideId: string, comment?: string) =>
+    (await api<{ ride: ApiRide }>('POST', `/rides/${encodeURIComponent(rideId)}/sos/payment-refusal`, { comment })).ride,
   /** Pedido ya recogido (IN_PROGRESS): no se cancela directo, se pide revisión a soporte. */
   requestCancellationReview: async (rideId: string, reason?: string) =>
     (await api<{ request: ApiCancellationRequest }>('POST', `/rides/${encodeURIComponent(rideId)}/request-cancellation-review`, { reason })).request,
@@ -304,6 +313,10 @@ export const AdminApi = {
 
   unblockUser: async (userId: string) =>
     (await api<{ user: ApiUserAccount }>('POST', `/admin/users/${encodeURIComponent(userId)}/unblock`)).user,
+
+  /** "Pasajero no quiere pagar" (Fase 3 SOS conductor): soporte resuelve la deuda pendiente. */
+  resolveDebt: async (userId: string, note?: string) =>
+    (await api<{ user: ApiUserAccount }>('POST', `/admin/users/${encodeURIComponent(userId)}/resolve-debt`, { note })).user,
 
   /** Posiciones en vivo de conductores conectados (mapa de seguimiento). */
   liveDrivers: async () =>
