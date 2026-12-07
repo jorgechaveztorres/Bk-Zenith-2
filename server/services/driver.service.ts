@@ -33,6 +33,7 @@ export interface OfferView {
   destination: { address: string; lat: number; lng: number };
   tripDistanceKm: number | null;
   paymentMethod: string;
+  passengerReputation: 'BUENO' | 'REGULAR' | 'TIRANO';
 }
 
 const validCoord = (lat: unknown, lng: unknown): { lat: number; lng: number } => {
@@ -134,8 +135,9 @@ export class DriverService {
       `SELECT a.id AS assignment_id, a.ride_id, a.distance_km,
               GREATEST(0, TIMESTAMPDIFF(SECOND, NOW(3), a.expires_at)) AS secs,
               r.protected_price, r.origin_address, r.origin_lat, r.origin_lng,
-              r.destination_address, r.destination_lat, r.destination_lng, r.distance_km AS trip_km, r.payment_method
-       FROM assignments a JOIN rides r ON r.id = a.ride_id
+              r.destination_address, r.destination_lat, r.destination_lng, r.distance_km AS trip_km, r.payment_method,
+              u.passenger_reputation
+       FROM assignments a JOIN rides r ON r.id = a.ride_id JOIN users u ON u.id = r.passenger_id
        WHERE a.driver_id = ? AND a.status = 'OFFERED' AND a.expires_at > NOW(3) AND r.status = 'SEARCHING_DRIVER'
        ORDER BY a.assigned_at DESC LIMIT 1`,
       [driverId]
@@ -152,6 +154,7 @@ export class DriverService {
       destination: { address: String(r.destination_address), lat: Number(r.destination_lat), lng: Number(r.destination_lng) },
       tripDistanceKm: r.trip_km !== null ? Number(r.trip_km) : null,
       paymentMethod: String(r.payment_method),
+      passengerReputation: (r.passenger_reputation as 'BUENO' | 'REGULAR' | 'TIRANO') || 'BUENO',
     };
   }
 }

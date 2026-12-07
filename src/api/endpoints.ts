@@ -107,6 +107,9 @@ export const RidesApi = {
   get: async (rideId: string) => (await api<{ ride: ApiRide }>('GET', `/rides/${encodeURIComponent(rideId)}`)).ride,
   cancel: async (rideId: string, reason?: string) =>
     (await api<{ ride: ApiRide }>('POST', `/rides/${encodeURIComponent(rideId)}/cancel`, { reason })).ride,
+  /** El motorizado marca "cliente no salió" tras esperar el mínimo y subir una foto del lugar (categoría "Incidente"). */
+  reportNoShow: async (rideId: string) =>
+    (await api<{ ride: ApiRide }>('POST', `/rides/${encodeURIComponent(rideId)}/report-no-show`)).ride,
   /** Pedido ya recogido (IN_PROGRESS): no se cancela directo, se pide revisión a soporte. */
   requestCancellationReview: async (rideId: string, reason?: string) =>
     (await api<{ request: ApiCancellationRequest }>('POST', `/rides/${encodeURIComponent(rideId)}/request-cancellation-review`, { reason })).request,

@@ -152,7 +152,13 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
   });
 
   const cancel = () => ride && act(async () => {
-    if (!window.confirm('¿Cancelar el pedido?')) return;
+    const elapsedSeconds = (Date.now() - new Date(ride.createdAt).getTime()) / 1000;
+    let warning = '¿Cancelar el pedido?';
+    if (elapsedSeconds > 30 && ride.driverId) {
+      if (ride.status === 'WAITING_FOR_OTP') warning = 'Tu motorizado ya llegó y te espera. Si cancelas ahora, pagas S/ 5.00 para él. ¿Continuar?';
+      else if (ride.status === 'DRIVER_ASSIGNED' || ride.status === 'DRIVER_ARRIVING') warning = 'Tu motorizado ya va en camino. Si cancelas ahora, pagas S/ 3.00 para él. ¿Continuar?';
+    }
+    if (!window.confirm(warning)) return;
     const r = await RidesApi.cancel(ride.id, 'Cancelado por el cliente');
     setRide(null);
     setFinished(r);
@@ -194,6 +200,11 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
           <h2 className="text-xl font-bold">{STATUS_LABEL[finished.status]}</h2>
         </div>
         <PlaceLine tag="Entrega" address={finished.destination.address} />
+        {finished.cancellationFee > 0 && (
+          <p className="text-xs text-[#B8860B]">
+            Se cobró {soles(finished.cancellationFee)} por cancelar {finished.cancellationFeeReason === 'ARRIVED' ? 'con el motorizado ya esperando' : finished.cancellationFeeReason === 'NO_SHOW' ? 'por no salir a recoger el pedido' : 'con el motorizado en camino'}, para compensarlo.
+          </p>
+        )}
         {ok && (
           <Row
             label="Total"

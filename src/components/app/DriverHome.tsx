@@ -221,6 +221,12 @@ export default function DriverHome({ user }: { user: ApiUser }) {
     setRide(null);
   });
 
+  const noShow = () => ride && act(async () => {
+    if (!window.confirm('¿El cliente no salió? Esto cancela el pedido y se te compensa.')) return;
+    await RidesApi.reportNoShow(ride.id);
+    setRide(null);
+  });
+
   const requestCx = () => ride && act(async () => {
     const reason = window.prompt('Explica brevemente el motivo para soporte:') || undefined;
     await RidesApi.requestCancellationReview(ride.id, reason);
@@ -294,6 +300,11 @@ export default function DriverHome({ user }: { user: ApiUser }) {
               />
               <EvidenceUpload rideId={ride.id} stage="PICKUP" label="Foto del recojo" />
               <PrimaryButton busy={busy} onClick={verify}>Validar código e iniciar</PrimaryButton>
+              <div className="pt-1 space-y-2 border-t border-outline">
+                <p className="text-[10px] uppercase text-muted-light">¿El cliente no sale? Sube una foto del lugar y márcalo</p>
+                <EvidenceUpload rideId={ride.id} stage="INCIDENT" label="Foto de evidencia (cliente no sale)" />
+                <GhostButton disabled={busy} onClick={noShow}>Cliente no salió</GhostButton>
+              </div>
             </div>
           )}
           {ride.status === 'IN_PROGRESS' && (
@@ -366,6 +377,11 @@ export default function DriverHome({ user }: { user: ApiUser }) {
           <Row label="Pago" value={PAYMENT_LABEL[offer.paymentMethod] || offer.paymentMethod} />
           <PlaceLine tag="Recojo" address={offer.origin.address} />
           <PlaceLine tag="Entrega" address={offer.destination.address} />
+          {offer.passengerReputation !== 'BUENO' && (
+            <p className="text-xs text-zenith-error">
+              {offer.passengerReputation === 'TIRANO' ? 'Este cliente cancela mucho.' : 'Este cliente ha cancelado antes.'}
+            </p>
+          )}
           <div className="grid grid-cols-2 gap-3">
             <GhostButton disabled={busy} onClick={reject}><X size={14} /> Rechazar</GhostButton>
             <PrimaryButton busy={busy} onClick={accept}><MapPin size={14} /> Aceptar</PrimaryButton>

@@ -350,6 +350,8 @@ export interface ApiRide {
   feedback: string | null;
   cancelledBy: string | null;
   cancelReason: string | null;
+  cancellationFee: number;
+  cancellationFeeReason: 'EN_ROUTE' | 'ARRIVED' | 'NO_SHOW' | null;
   /** Solo para el cliente, mientras el código de recojo sirve. */
   otpCode?: string;
   deliveryOtpCode?: string;
@@ -520,12 +522,14 @@ export interface ApiOffer {
   destination: Place;
   tripDistanceKm: number | null;
   paymentMethod: string;
+  passengerReputation: 'BUENO' | 'REGULAR' | 'TIRANO';
 }
 
 export interface ApiWallet {
   driverId: string;
   cashDebt: number;
   accumulatedCommission: number;
+  compensationBalance: number;
   debtLimit: number;
   blocked: boolean;
   freeUntil: string | null;

@@ -142,6 +142,8 @@ export interface RideView {
   feedback: string | null;
   cancelledBy: string | null;
   cancelReason: string | null;
+  cancellationFee: number;
+  cancellationFeeReason: 'EN_ROUTE' | 'ARRIVED' | 'NO_SHOW' | null;
   isEntrepreneurDelivery: boolean;
   entrepreneurQrPath: string | null;
   entrepreneurQrProvider: string | null;
@@ -191,6 +193,8 @@ export const toRideView = (r: RowDataPacket): RideView => {
     feedback: r.feedback ?? null,
     cancelledBy: r.cancelled_by ?? null,
     cancelReason: r.cancel_reason ?? null,
+    cancellationFee: r.cancellation_fee !== null && r.cancellation_fee !== undefined ? toNum(r.cancellation_fee) : 0,
+    cancellationFeeReason: (r.cancellation_fee_reason as RideView['cancellationFeeReason']) ?? null,
     isEntrepreneurDelivery: r.is_entrepreneur_delivery === 1 || r.is_entrepreneur_delivery === true,
     entrepreneurQrPath: r.entrepreneur_qr_path ?? null,
     entrepreneurQrProvider: r.entrepreneur_qr_provider ?? null,
@@ -280,9 +284,14 @@ export class RideService {
       );
       if (active[0]) throw new HttpError(409, 'Ya tienes un pedido en curso.');
 
-      const [users] = await conn.query<RowDataPacket[]>('SELECT full_name, phone, is_blocked FROM users WHERE id = ?', [input.passengerId]);
+      const [users] = await conn.query<RowDataPacket[]>(
+        'SELECT full_name, phone, is_blocked, blocked_until FROM users WHERE id = ?', [input.passengerId]
+      );
       const user = users[0];
       if (!user || user.is_blocked) throw new HttpError(403, 'Cuenta no disponible.');
+      if (user.blocked_until && new Date(user.blocked_until).getTime() > Date.now()) {
+        throw new HttpError(403, 'Tu cuenta está bloqueada temporalmente por cancelaciones repetidas. Intenta más tarde o contacta a soporte.');
+      }
 
       let entrepreneurQrPath: string | null = null;
       let entrepreneurQrProvider: string | null = null;
@@ -602,6 +611,48 @@ export class RideService {
     return view;
   }
 
+  /**
+   * Penalidad al cliente por cancelar tarde (migración 027). Primeros `cancel_grace_seconds`
+   * desde que pidió: gratis. Si todavía no hay motorizado asignado: gratis (nadie gastó nada).
+   * Con motorizado en camino: `cancel_fee_en_route`. Con motorizado ya esperando: `cancel_fee_arrived`.
+   * 100% de ese monto se acredita al motorizado (ver WalletService.compensateDriver), Zénith no cobra comisión sobre él.
+   */
+  private static async computeClientCancellationFee(
+    ride: RowDataPacket
+  ): Promise<{ fee: number; reason: 'GRACE' | 'EN_ROUTE' | 'ARRIVED' }> {
+    const graceSeconds = await getNumberSetting('cancel_grace_seconds', 30);
+    const elapsedSeconds = (Date.now() - new Date(ride.created_at).getTime()) / 1000;
+    if (elapsedSeconds <= graceSeconds || !ride.driver_id) return { fee: 0, reason: 'GRACE' };
+    if (ride.status === 'WAITING_FOR_OTP') {
+      return { fee: await getNumberSetting('cancel_fee_arrived', 5), reason: 'ARRIVED' };
+    }
+    if (ride.status === 'DRIVER_ASSIGNED' || ride.status === 'DRIVER_ARRIVING') {
+      return { fee: await getNumberSetting('cancel_fee_en_route', 3), reason: 'EN_ROUTE' };
+    }
+    return { fee: 0, reason: 'GRACE' };
+  }
+
+  /**
+   * Suma una cancelación con costo al contador diario del cliente, y escala su
+   * reputación/bloqueo (migración 027). Solo se llama cuando la cancelación SÍ tuvo costo
+   * (nunca por las de gracia): esas no cuentan como falta.
+   */
+  private static async applyPassengerFault(conn: PoolConnection, passengerId: string): Promise<void> {
+    const [rows] = await conn.query<RowDataPacket[]>(
+      'SELECT cancel_count_today, last_cancel_date FROM users WHERE id = ? FOR UPDATE', [passengerId]
+    );
+    const row = rows[0];
+    const today = new Date().toISOString().slice(0, 10);
+    const lastDate = row?.last_cancel_date ? new Date(row.last_cancel_date).toISOString().slice(0, 10) : null;
+    const newCount = lastDate === today ? Number(row.cancel_count_today) + 1 : 1;
+    const reputation = newCount >= 3 ? 'TIRANO' : newCount === 2 ? 'REGULAR' : 'BUENO';
+    const blockedUntil = newCount >= 3 ? new Date(Date.now() + 24 * 3_600_000) : null;
+    await conn.execute(
+      `UPDATE users SET cancel_count_today = ?, last_cancel_date = CURDATE(), passenger_reputation = ?, blocked_until = ? WHERE id = ?`,
+      [newCount, reputation, blockedUntil, passengerId]
+    );
+  }
+
   /** Cancelar: el cliente o el motorizado asignado, antes de que termine. */
   static async cancelRide(rideId: string, userId: string, reason?: string): Promise<RideView> {
     const offerClosed: PendingNotice[] = [];
@@ -614,9 +665,14 @@ export class RideService {
       if (['COMPLETED', 'CANCELLED', 'EXPIRED'].includes(String(ride.status))) throw new HttpError(400, 'El pedido ya terminó.');
       if (ride.status === 'IN_PROGRESS') throw new HttpError(400, 'El pedido ya está en camino; contacta a soporte.');
 
+      let fee = 0;
+      let feeReason: 'GRACE' | 'EN_ROUTE' | 'ARRIVED' = 'GRACE';
+      if (isPassenger) ({ fee, reason: feeReason } = await RideService.computeClientCancellationFee(ride));
+
       await conn.execute(
-        `UPDATE rides SET status = 'CANCELLED', solicitude_status = 'CANCELLED', cancelled_by = ?, cancel_reason = ? WHERE id = ?`,
-        [userId, cleanText(reason, 255) ?? null, rideId]
+        `UPDATE rides SET status = 'CANCELLED', solicitude_status = 'CANCELLED', cancelled_by = ?, cancel_reason = ?,
+           cancellation_fee = ?, cancellation_fee_reason = ? WHERE id = ?`,
+        [userId, cleanText(reason, 255) ?? null, fee, fee > 0 ? feeReason : null, rideId]
       );
       const [openOffers] = await conn.query<RowDataPacket[]>(`SELECT id, driver_id FROM assignments WHERE ride_id = ? AND status = 'OFFERED'`, [rideId]);
       for (const o of openOffers) {
@@ -627,7 +683,65 @@ export class RideService {
         await conn.execute(`UPDATE drivers_online SET status = 'AVAILABLE', current_ride_id = NULL WHERE driver_id = ?`, [ride.driver_id]);
       }
       if (isDriver) await DriverRewardsService.recordDriverCancellation(conn, userId, rideId);
+      if (fee > 0 && ride.driver_id) {
+        const label = feeReason === 'ARRIVED' ? 'ya había llegado a esperarte' : 'ya iba en camino';
+        await WalletService.compensateDriver(
+          conn, String(ride.driver_id), rideId, fee, `Compensación por cancelación del cliente (${label}), pedido #${rideId.slice(0, 8)}`
+        );
+        await conn.execute(
+          `INSERT INTO client_cancellation_log (id, passenger_id, ride_id, fee, reason) VALUES (?, ?, ?, ?, ?)`,
+          [crypto.randomUUID(), userId, rideId, fee, feeReason]
+        );
+        await RideService.applyPassengerFault(conn, userId);
+      }
       await event(conn, rideId, isPassenger ? 'SOLICITANTE' : 'MOTORIZADO', userId, 'RIDE_CANCELLED');
+      const [rows] = await conn.query<RowDataPacket[]>('SELECT * FROM rides WHERE id = ?', [rideId]);
+      return toRideView(rows[0]);
+    });
+    notify([...rideNotices(view), ...offerClosed]);
+    return view;
+  }
+
+  /**
+   * El motorizado marca que, tras esperar lo suficiente en el punto de recojo, el cliente
+   * no salió. Cuenta como cancelación del cliente (tarifa `cancel_fee_arrived`, 100% para
+   * el motorizado) y exige que ya haya subido al menos una foto de evidencia del lugar.
+   */
+  static async reportNoShow(rideId: string, driverId: string): Promise<RideView> {
+    const offerClosed: PendingNotice[] = [];
+    const view = await withTransaction(async (conn) => {
+      offerClosed.length = 0;
+      const ride = await lockRide(conn, rideId);
+      if (ride.driver_id !== driverId) throw new HttpError(403, 'Este pedido no es tuyo.');
+      if (ride.status !== 'WAITING_FOR_OTP') throw new HttpError(400, 'Solo puedes marcar esto cuando ya llegaste al punto de recojo.');
+      if (!ride.pickup_arrived_at) throw new HttpError(400, 'No se registró tu hora de llegada. Contacta a soporte.');
+
+      const waitMinutes = await getNumberSetting('no_show_wait_minutes', 5);
+      const waitedMinutes = (Date.now() - new Date(ride.pickup_arrived_at).getTime()) / 60_000;
+      if (waitedMinutes < waitMinutes) {
+        throw new HttpError(400, `Debes esperar al menos ${waitMinutes} minutos antes de marcar "Cliente no salió".`);
+      }
+      const [evid] = await conn.query<RowDataPacket[]>(
+        `SELECT id FROM ride_evidence WHERE ride_id = ? AND uploaded_by = ? AND stage = 'INCIDENT' LIMIT 1`, [rideId, driverId]
+      );
+      if (!evid[0]) throw new HttpError(400, 'Sube primero una foto de evidencia del lugar (categoría "Incidente").');
+
+      const fee = await getNumberSetting('cancel_fee_arrived', 5);
+      await conn.execute(
+        `UPDATE rides SET status = 'CANCELLED', solicitude_status = 'CANCELLED', cancelled_by = ?, cancel_reason = 'Cliente no salió',
+           cancellation_fee = ?, cancellation_fee_reason = 'NO_SHOW' WHERE id = ?`,
+        [driverId, fee, rideId]
+      );
+      await conn.execute(`UPDATE drivers_online SET status = 'AVAILABLE', current_ride_id = NULL WHERE driver_id = ?`, [driverId]);
+      await WalletService.compensateDriver(
+        conn, driverId, rideId, fee, `Compensación: cliente no salió a recoger, pedido #${rideId.slice(0, 8)}`
+      );
+      await conn.execute(
+        `INSERT INTO client_cancellation_log (id, passenger_id, ride_id, fee, reason) VALUES (?, ?, ?, ?, 'NO_SHOW')`,
+        [crypto.randomUUID(), ride.passenger_id, rideId, fee]
+      );
+      await RideService.applyPassengerFault(conn, String(ride.passenger_id));
+      await event(conn, rideId, 'MOTORIZADO', driverId, 'RIDE_CANCELLED', 'NO_SHOW');
       const [rows] = await conn.query<RowDataPacket[]>('SELECT * FROM rides WHERE id = ?', [rideId]);
       return toRideView(rows[0]);
     });

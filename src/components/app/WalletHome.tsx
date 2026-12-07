@@ -117,6 +117,9 @@ export default function WalletHome() {
         <Card className={wallet.blocked ? 'border border-zenith-error/50' : ''}>
           <Row label="Deuda de comisión" value={<span className={wallet.cashDebt > 0 ? 'text-[#B8860B]' : 'text-primary'}>{soles(wallet.cashDebt)}</span>} />
           <Row label="Comisión acumulada" value={soles(wallet.accumulatedCommission)} />
+          {wallet.compensationBalance > 0 && (
+            <Row label="Compensación por cancelaciones" value={<span className="text-primary">{soles(wallet.compensationBalance)}</span>} />
+          )}
           {wallet.isInFreePeriod && wallet.freeUntil && (
             <p className="text-xs text-primary flex items-center gap-1.5">
               <Clock size={13} /> Sin comisión hasta el {new Date(wallet.freeUntil).toLocaleDateString('es-PE', { day: '2-digit', month: 'short' })}

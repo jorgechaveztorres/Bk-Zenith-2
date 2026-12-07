@@ -18,6 +18,7 @@ export interface WalletView {
   driverId: string;
   cashDebt: number;
   accumulatedCommission: number;
+  compensationBalance: number;
   debtLimit: number;
   blocked: boolean;
   freeUntil: string | null;
@@ -62,7 +63,7 @@ export class WalletService {
     const pool = getPool();
     await pool.execute('INSERT IGNORE INTO wallets (driver_id) VALUES (?)', [driverId]);
     const [rows] = await pool.query<RowDataPacket[]>(
-      'SELECT driver_id, cash_debt, accumulated_commission FROM wallets WHERE driver_id = ?', [driverId]
+      'SELECT driver_id, cash_debt, accumulated_commission, compensation_balance FROM wallets WHERE driver_id = ?', [driverId]
     );
     const w = rows[0];
     if (!w) throw new HttpError(404, 'No se encontró la billetera.');
@@ -72,6 +73,7 @@ export class WalletService {
       driverId,
       cashDebt: money(Number(w.cash_debt)),
       accumulatedCommission: money(Number(w.accumulated_commission)),
+      compensationBalance: money(Number(w.compensation_balance)),
       debtLimit,
       blocked: Number(w.cash_debt) > debtLimit,
       freeUntil: freeUntil ? freeUntil.toISOString() : null,
@@ -136,6 +138,25 @@ export class WalletService {
       `INSERT INTO wallet_movements (id, driver_id, type, amount, balance_after, description, ride_id)
        VALUES (?, ?, 'platform_commission', ?, ?, ?, ?)`,
       [newMovementId(), driverId, commission, money(Number(after[0].cash_debt)), `Comisión Zénith (${(rate * 100).toFixed(0)}%) pedido #${rideId.slice(0, 8)}`, rideId]
+    );
+  }
+
+  /**
+   * Compensación 100% para el motorizado cuando el cliente cancela tarde o no se presenta
+   * (ver ride.service.ts: cancelRide/reportNoShow). Zénith no se queda con nada de este monto:
+   * va a wallets.compensation_balance, no a cash_debt ni a accumulated_commission.
+   */
+  static async compensateDriver(conn: PoolConnection, driverId: string, rideId: string, amount: number, description: string): Promise<void> {
+    await conn.execute('INSERT IGNORE INTO wallets (driver_id) VALUES (?)', [driverId]);
+    await conn.execute(
+      `UPDATE wallets SET compensation_balance = compensation_balance + ?, version = version + 1 WHERE driver_id = ?`,
+      [amount, driverId]
+    );
+    const [after] = await conn.query<RowDataPacket[]>('SELECT compensation_balance FROM wallets WHERE driver_id = ?', [driverId]);
+    await conn.execute(
+      `INSERT INTO wallet_movements (id, driver_id, type, amount, balance_after, description, ride_id)
+       VALUES (?, ?, 'cash_compensation', ?, ?, ?, ?)`,
+      [newMovementId(), driverId, money(amount), money(Number(after[0].compensation_balance)), description, rideId]
     );
   }
 

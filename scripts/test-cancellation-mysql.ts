@@ -114,7 +114,7 @@ const main = async () => {
     const otherDrv = await register(EMAILS[2], PHONES[2], 'Moto Ajeno C3', 'MOTORIZADO');
     const adminUser = await register(EMAILS[3], PHONES[3], 'Admin C3', 'CLIENTE');
     const cli2 = await register(EMAILS[4], PHONES[4], 'Cliente C3-2', 'CLIENTE');
-    await pool.query(`UPDATE driver_profiles SET status = 'APPROVED', reviewed_at = NOW(3) WHERE user_id IN (?, ?)`, [drv.id, otherDrv.id]);
+    await pool.query(`UPDATE driver_profiles SET status = 'APPROVED', vehicle_category = 'MOTO', reviewed_at = NOW(3) WHERE user_id IN (?, ?)`, [drv.id, otherDrv.id]);
     await pool.query(`UPDATE users SET is_admin = 1 WHERE id = ?`, [adminUser.id]);
     const admin = await login(EMAILS[3]); // nuevo token para que lleve el claim adm=true
 
@@ -192,6 +192,7 @@ const main = async () => {
     console.log('   ...y ahora sí se puede completar la entrega con normalidad (no quedó bloqueado)');
     r = await call('GET', `/rides/${rideId}`, cli.token);
     const deliveryOtp = String(r.json.ride.deliveryOtpCode);
+    await call('POST', '/rides/driver/presence', drv.token, { ...DEST, online: true });
     r = await call('POST', `/rides/${rideId}/verify-delivery-otp`, drv.token, { code: deliveryOtp });
     check('la entrega se completa normalmente tras un CONTINUE', r.status === 200 && r.json.ride?.status === 'COMPLETED', r.json);
     const [movsContinue] = await pool.query<import('mysql2').RowDataPacket[]>(

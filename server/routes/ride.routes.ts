@@ -95,6 +95,11 @@ router.post('/:rideId/cancel', handle(async (req) => ({
   ride: await RideService.cancelRide(req.params.rideId, uid(req), req.body?.reason),
 })));
 
+/** El motorizado marca "cliente no salió" tras esperar el mínimo y subir una foto del lugar. */
+router.post('/:rideId/report-no-show', requireAppRole(['driver']), handle(async (req) => ({
+  ride: await RideService.reportNoShow(req.params.rideId, uid(req)),
+})));
+
 // Pedido ya recogido (IN_PROGRESS): no se puede cancelar directo (ver cancelRide), se
 // pide revisión a soporte. Lo resuelve el panel admin (POST /admin/cancellation-requests/:id/resolve).
 router.post('/:rideId/request-cancellation-review', handle(async (req) => ({
