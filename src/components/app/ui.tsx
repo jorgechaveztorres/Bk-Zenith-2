@@ -1,5 +1,4 @@
 import React from 'react';
-import { Banknote, QrCode } from 'lucide-react';
 import type { ApiRideStatus } from '../../api/types';
 
 export const soles = (n: number) => `S/ ${n.toFixed(2)}`;
@@ -22,28 +21,18 @@ export const PAYMENT_LABEL: Record<string, string> = {
   plin: 'Plin',
 };
 
-/**
- * Insignia visual de cada medio de pago. No usamos los logos reales de Yape/Plin
- * (son marcas registradas de terceros sin autorización confirmada); en su lugar,
- * un ícono genérico (no es la forma de ningún logo) con el color propio de cada
- * marca, para que se distingan de un vistazo.
- */
-const PAYMENT_BADGE: Record<string, { bg: string; fg: string; Icon: typeof Banknote }> = {
-  cash: { bg: '#1E7A4A', fg: '#FFFFFF', Icon: Banknote },
-  yape: { bg: '#5B2A86', fg: '#FFFFFF', Icon: QrCode },
-  plin: { bg: '#00B4CC', fg: '#003B45', Icon: QrCode },
+/** Insignia visual de cada medio de pago: imágenes subidas por el dueño en public/logos/. */
+const PAYMENT_BADGE: Record<string, { img: string }> = {
+  cash: { img: '/logos/efectivo.png' },
+  yape: { img: '/logos/yape.png' },
+  plin: { img: '/logos/plin.png' },
 };
 
 export function PaymentMethodIcon({ method, size = 22 }: { method: string; size?: number }) {
-  const badge = PAYMENT_BADGE[method] ?? { bg: '#6B7280', fg: '#FFFFFF', Icon: Banknote };
-  const { Icon } = badge;
+  const badge = PAYMENT_BADGE[method] ?? PAYMENT_BADGE['cash'];
   return (
-    <span
-      className="inline-flex items-center justify-center rounded-full shrink-0"
-      style={{ width: size, height: size, backgroundColor: badge.bg, color: badge.fg }}
-      aria-hidden="true"
-    >
-      <Icon size={size * 0.6} />
+    <span style={{ width: size, height: size, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', background: '#FFFFFF', borderRadius: 6, overflow: 'hidden' }}>
+      <img src={badge.img} alt={method} style={{ width: size, height: size, objectFit: 'contain' }} />
     </span>
   );
 }
