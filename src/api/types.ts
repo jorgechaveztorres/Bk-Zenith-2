@@ -62,6 +62,12 @@ export interface Place extends GeoPoint {
   address: string;
 }
 
+/** Sugerencia de autocompletado (sin coordenadas; se resuelven al elegirla con GeoApi.details). */
+export interface PlaceSuggestion {
+  placeId: string;
+  address: string;
+}
+
 export interface DeliveryDetails {
   description?: string;
   receptorName?: string;

@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import { requireSession } from '../middlewares/session.middleware';
-import { searchAddress, reverseGeocode } from '../services/geocode.service';
+import { searchAddress, reverseGeocode, autocompleteAddress, getPlaceDetails } from '../services/geocode.service';
 import { getDrivingRoute } from '../services/route.service';
 import { HttpError } from '../services/http-error';
 
@@ -30,6 +30,16 @@ router.get('/search', handle(async (req) => ({ results: await searchAddress(req.
 
 /** GET /api/geo/reverse?lat=-8.11&lng=-79.02 */
 router.get('/reverse', handle(async (req) => ({ place: await reverseGeocode(req.query.lat, req.query.lng) })));
+
+/** GET /api/geo/autocomplete?q=av españa 123&sessionToken=... (Google Places, sin costo dentro de la sesión) */
+router.get('/autocomplete', handle(async (req) => ({
+  suggestions: await autocompleteAddress(req.query.q, req.query.sessionToken),
+})));
+
+/** GET /api/geo/details?placeId=...&sessionToken=... (cierra la sesión de Autocomplete; esta sí tiene costo) */
+router.get('/details', handle(async (req) => ({
+  place: await getPlaceDetails(req.query.placeId, req.query.sessionToken),
+})));
 
 /** GET /api/geo/route?originLat=&originLng=&destLat=&destLng= — ruta en auto para navegar dentro de la app. */
 router.get('/route', handle(async (req) => ({

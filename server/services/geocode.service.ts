@@ -17,6 +17,90 @@ export interface GeoResult {
   lng: number;
 }
 
+/** Sugerencia de Google Places Autocomplete (New): sin coordenadas, se resuelven solo al elegirla. */
+export interface GeoSuggestion {
+  placeId: string;
+  address: string;
+}
+
+// ---------------------------------------------------------------- Google Places (buscador de direcciones)
+// Autocomplete (New) + Place Details (New), con sessionToken para que Google cobre
+// la sesión completa como una sola consulta de Place Details (lo demás es gratis).
+const PLACES_BASE = process.env.GOOGLE_PLACES_URL || 'https://places.googleapis.com/v1';
+const GOOGLE_PLACES_KEY = process.env.GOOGLE_MAPS_PLATFORM_KEY || process.env.GOOGLE_MAPS_API_KEY || '';
+/** Centro de Trujillo + 25 km de radio: mismo criterio que TRUJILLO_PROXIMITY/TRUJILLO_BBOX de Mapbox. */
+const TRUJILLO_CIRCLE = { latitude: -8.1118, longitude: -79.0286, radius: 25000.0 };
+
+export const autocompleteAddress = async (rawQuery: unknown, rawSessionToken: unknown): Promise<GeoSuggestion[]> => {
+  const query = typeof rawQuery === 'string' ? rawQuery.trim().replace(/\s+/g, ' ').slice(0, 120) : '';
+  const sessionToken = typeof rawSessionToken === 'string' ? rawSessionToken.slice(0, 100) : '';
+  if (query.length < 3) throw new HttpError(400, 'Escribe al menos 3 letras.');
+  if (!sessionToken) throw new HttpError(400, 'Falta el token de sesión.');
+  if (!GOOGLE_PLACES_KEY) throw new HttpError(502, 'El buscador de direcciones no está configurado. Intenta más tarde.');
+
+  let res: Response;
+  try {
+    res = await fetch(`${PLACES_BASE}/places:autocomplete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': GOOGLE_PLACES_KEY },
+      body: JSON.stringify({
+        input: query,
+        sessionToken,
+        languageCode: 'es',
+        includedRegionCodes: ['pe'],
+        locationBias: { circle: TRUJILLO_CIRCLE },
+      }),
+      signal: AbortSignal.timeout(8000),
+    });
+  } catch {
+    throw new HttpError(502, 'El buscador de direcciones no responde. Intenta de nuevo.');
+  }
+  if (!res.ok) throw new HttpError(502, 'El buscador de direcciones no responde. Intenta de nuevo.');
+
+  interface AutocompleteResponse {
+    suggestions?: Array<{ placePrediction?: { placeId?: string; text?: { text?: string } } }>;
+  }
+  const data = (await res.json().catch(() => null)) as AutocompleteResponse | null;
+  const suggestions = Array.isArray(data?.suggestions) ? data.suggestions : [];
+  return suggestions
+    .map((s) => ({ placeId: s.placePrediction?.placeId || '', address: (s.placePrediction?.text?.text || '').slice(0, 255) }))
+    .filter((s) => s.placeId && s.address);
+};
+
+export const getPlaceDetails = async (rawPlaceId: unknown, rawSessionToken: unknown): Promise<GeoResult> => {
+  const placeId = typeof rawPlaceId === 'string' ? rawPlaceId.trim().slice(0, 200) : '';
+  const sessionToken = typeof rawSessionToken === 'string' ? rawSessionToken.slice(0, 100) : '';
+  if (!placeId) throw new HttpError(400, 'Falta el lugar elegido.');
+  if (!sessionToken) throw new HttpError(400, 'Falta el token de sesión.');
+  if (!GOOGLE_PLACES_KEY) throw new HttpError(502, 'El buscador de direcciones no está configurado. Intenta más tarde.');
+
+  // Freno de gasto: esta es la única llamada de la sesión que Google cobra (fuera de la capa gratuita).
+  await reserveMapboxCall('google_places_details', 'google_places_details_daily_cap', 300);
+
+  let res: Response;
+  try {
+    res = await fetch(`${PLACES_BASE}/places/${encodeURIComponent(placeId)}?${new URLSearchParams({ sessionToken, languageCode: 'es' })}`, {
+      headers: { 'X-Goog-Api-Key': GOOGLE_PLACES_KEY, 'X-Goog-FieldMask': 'formattedAddress,location' },
+      signal: AbortSignal.timeout(8000),
+    });
+  } catch {
+    throw new HttpError(502, 'El buscador de direcciones no responde. Intenta de nuevo.');
+  }
+  if (!res.ok) throw new HttpError(502, 'El buscador de direcciones no responde. Intenta de nuevo.');
+
+  interface DetailsResponse {
+    formattedAddress?: string;
+    location?: { latitude?: number; longitude?: number };
+  }
+  const data = (await res.json().catch(() => null)) as DetailsResponse | null;
+  const lat = Number(data?.location?.latitude);
+  const lng = Number(data?.location?.longitude);
+  if (!data?.formattedAddress || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+    throw new HttpError(502, 'No se pudo ubicar esa dirección. Intenta de nuevo.');
+  }
+  return { address: data.formattedAddress.slice(0, 255), lat, lng };
+};
+
 /** Geocoding v6 — solo lo usa reverseGeocode() (tocar el mapa). No tocar. */
 const GEOCODING_BASE = process.env.MAPBOX_GEOCODING_URL || 'https://api.mapbox.com/search/geocode/v6';
 /** Search Box API — lo usa searchAddress() (buscar lugares). */

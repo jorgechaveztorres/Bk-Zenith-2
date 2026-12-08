@@ -21,7 +21,7 @@ import type {
   ApiZenithRoute, ApiZenithRouteQuote, ApiZenithRouteStopInput,
   ApiReputation, ApiTip, TipCustody,
   ApiDriverReward, ApiDriverRewardRedemption,
-  GeoPoint, ApiDrivingRoute,
+  GeoPoint, ApiDrivingRoute, PlaceSuggestion,
 } from './types';
 
 export const MIN_PASSWORD = 6;
@@ -646,6 +646,16 @@ export const GeoApi = {
   search: async (q: string) => (await api<{ results: Place[] }>('GET', `/geo/search?q=${encodeURIComponent(q)}`)).results,
   reverse: async (lat: number, lng: number) =>
     (await api<{ place: Place }>('GET', `/geo/reverse?lat=${lat}&lng=${lng}`)).place,
+  /** Autocompletado Google Places (sin costo dentro de la sesión de sessionToken). */
+  autocomplete: async (q: string, sessionToken: string) =>
+    (await api<{ suggestions: PlaceSuggestion[] }>(
+      'GET', `/geo/autocomplete?q=${encodeURIComponent(q)}&sessionToken=${encodeURIComponent(sessionToken)}`,
+    )).suggestions,
+  /** Resuelve coordenadas al elegir una sugerencia; cierra la sesión de Autocomplete (esta sí tiene costo). */
+  details: async (placeId: string, sessionToken: string) =>
+    (await api<{ place: Place }>(
+      'GET', `/geo/details?placeId=${encodeURIComponent(placeId)}&sessionToken=${encodeURIComponent(sessionToken)}`,
+    )).place,
   /** Ruta en auto (para dibujar en el mapa y navegar dentro de la app, sin salir a Waze/Google Maps). */
   route: async (origin: GeoPoint, destination: GeoPoint) =>
     (await api<{ route: ApiDrivingRoute }>(
