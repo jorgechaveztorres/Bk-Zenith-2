@@ -4878,6 +4878,106 @@ var getDrivingRoute = async (originLat, originLng, destLat, destLng) => {
   return value;
 };
 
+// server/services/route-preview.service.ts
+var ROUTES_URL = process.env.GOOGLE_ROUTES_URL || "https://routes.googleapis.com/directions/v2:computeRoutes";
+var serverKey = () => process.env.GOOGLE_MAPS_PLATFORM_KEY || process.env.GOOGLE_MAPS_API_KEY || "";
+var CACHE_TTL_MS3 = 10 * 60 * 1e3;
+var CACHE_MAX3 = 500;
+var cache4 = /* @__PURE__ */ new Map();
+var decodePolyline = (encoded) => {
+  const points = [];
+  let index = 0;
+  let lat = 0;
+  let lng = 0;
+  const next = () => {
+    let result = 0;
+    let shift = 0;
+    let byte;
+    do {
+      if (index >= encoded.length) throw new Error("Polil\xEDnea incompleta.");
+      byte = encoded.charCodeAt(index++) - 63;
+      result |= (byte & 31) << shift;
+      shift += 5;
+    } while (byte >= 32);
+    return result & 1 ? ~(result >> 1) : result >> 1;
+  };
+  while (index < encoded.length) {
+    lat += next();
+    lng += next();
+    points.push([lat / 1e5, lng / 1e5]);
+  }
+  return points;
+};
+var validCoord3 = (lat, lng) => Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+var fromGoogle = async (oLat, oLng, dLat, dLng) => {
+  const key = serverKey();
+  if (!key) throw new Error("Sin key de Google en el servidor.");
+  await reserveMapboxCall("google_routes", "google_routes_daily_cap", 300);
+  const res = await fetch(ROUTES_URL, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Goog-Api-Key": key,
+      "X-Goog-FieldMask": "routes.distanceMeters,routes.duration,routes.polyline.encodedPolyline"
+    },
+    body: JSON.stringify({
+      origin: { location: { latLng: { latitude: oLat, longitude: oLng } } },
+      destination: { location: { latLng: { latitude: dLat, longitude: dLng } } },
+      travelMode: "DRIVE",
+      routingPreference: "TRAFFIC_UNAWARE",
+      languageCode: "es"
+    }),
+    signal: AbortSignal.timeout(8e3)
+  });
+  if (!res.ok) throw new Error(`Google Routes respondi\xF3 ${res.status}`);
+  const data = await res.json();
+  const route = data.routes?.[0];
+  const encoded = route?.polyline?.encodedPolyline;
+  if (!route || !encoded) throw new Error("Google Routes no devolvi\xF3 ruta.");
+  const geometry = decodePolyline(encoded);
+  if (geometry.length < 2) throw new Error("Google Routes devolvi\xF3 una ruta vac\xEDa.");
+  return {
+    distanceM: Number(route.distanceMeters) || 0,
+    durationS: Number.parseInt(String(route.duration || "0").replace("s", ""), 10) || 0,
+    geometry,
+    source: "google"
+  };
+};
+var getRoutePreview = async (originLat, originLng, destLat, destLng) => {
+  const oLat = Number(originLat);
+  const oLng = Number(originLng);
+  const dLat = Number(destLat);
+  const dLng = Number(destLng);
+  if (!validCoord3(oLat, oLng) || !validCoord3(dLat, dLng)) throw new HttpError(400, "Coordenadas inv\xE1lidas.");
+  const cacheKey = `${oLat.toFixed(4)},${oLng.toFixed(4)}|${dLat.toFixed(4)},${dLng.toFixed(4)}`;
+  const hit = cache4.get(cacheKey);
+  if (hit && Date.now() - hit.at < CACHE_TTL_MS3) return hit.value;
+  let value;
+  try {
+    value = await fromGoogle(oLat, oLng, dLat, dLng);
+  } catch (err) {
+    console.warn("[ROUTE-PREVIEW] Google no disponible, se usa Mapbox:", err instanceof Error ? err.message : err);
+    const mb = await getDrivingRoute(oLat, oLng, dLat, dLng);
+    value = { distanceM: mb.distanceM, durationS: mb.durationS, geometry: mb.geometry, source: "mapbox" };
+  }
+  if (cache4.size >= CACHE_MAX3) {
+    const oldest = cache4.keys().next().value;
+    if (oldest !== void 0) cache4.delete(oldest);
+  }
+  cache4.set(cacheKey, { at: Date.now(), value });
+  return value;
+};
+var getMapConfig = async () => {
+  const key = process.env.GOOGLE_MAPS_BROWSER_KEY || "";
+  if (!key) return { googleMapsKey: null };
+  try {
+    await reserveMapboxCall("google_maps_load", "google_maps_load_daily_cap", 300);
+  } catch {
+    return { googleMapsKey: null };
+  }
+  return { googleMapsKey: key };
+};
+
 // server/routes/geo.routes.ts
 var router6 = (0, import_express6.Router)();
 router6.use(requireSession);
@@ -4908,6 +5008,10 @@ router6.get("/details", handle5(async (req) => ({
 router6.get("/route", handle5(async (req) => ({
   route: await getDrivingRoute(req.query.originLat, req.query.originLng, req.query.destLat, req.query.destLng)
 })));
+router6.get("/route-preview", handle5(async (req) => ({
+  route: await getRoutePreview(req.query.originLat, req.query.originLng, req.query.destLat, req.query.destLng)
+})));
+router6.get("/map-config", handle5(async () => getMapConfig()));
 var geo_routes_default = router6;
 
 // server/routes/restaurants.routes.ts
