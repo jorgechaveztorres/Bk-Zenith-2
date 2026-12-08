@@ -1,5 +1,8 @@
 /**
- * ZÉNITH — Buscador de direcciones (Mapbox Geocoding v6).
+ * ZÉNITH — Buscador de direcciones.
+ * Búsqueda (forward) con Mapbox Search Box API; reverso (tocar el mapa) sigue
+ * con Mapbox Geocoding v6, sin cambios. Mismo token de siempre (MAPBOX_TOKEN
+ * en el .env de cPanel) para ambas.
  *
  * Mismo contrato de salida que antes (GeoResult{address,lat,lng}) para que
  * AddressPicker.tsx y el resto del frontend no necesiten cambios.
@@ -14,13 +17,18 @@ export interface GeoResult {
   lng: number;
 }
 
-const BASE = process.env.MAPBOX_GEOCODING_URL || 'https://api.mapbox.com/search/geocode/v6';
+/** Geocoding v6 — solo lo usa reverseGeocode() (tocar el mapa). No tocar. */
+const GEOCODING_BASE = process.env.MAPBOX_GEOCODING_URL || 'https://api.mapbox.com/search/geocode/v6';
+/** Search Box API — lo usa searchAddress() (buscar lugares). */
+const SEARCHBOX_BASE = process.env.MAPBOX_SEARCHBOX_URL || 'https://api.mapbox.com/search/searchbox/v1';
 const TOKEN = process.env.MAPBOX_TOKEN || '';
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const CACHE_MAX = 2000;
 
-/** Punto de preferencia: centro de Trujillo (no excluye otras zonas). */
-const TRUJILLO_PROXIMITY = '-79.0290,-8.1116';
+/** Parámetros fijos de cada búsqueda en Trujillo (pedido exacto del dueño). */
+const TRUJILLO_PROXIMITY = '-79.0295,-8.1117';
+const TRUJILLO_BBOX = '-79.15,-8.20,-78.90,-8.02';
+const SEARCH_TYPES = 'address,place,poi,neighborhood,locality';
 
 /**
  * Alias/siglas de Trujillo que la gente escribe tal cual y que un geocodificador
@@ -93,10 +101,9 @@ const shortAddress = (f: MapboxFeature): string => {
   return text.slice(0, 255);
 };
 
-const call = async (path: string, params: Record<string, string>): Promise<unknown> => {
+const request = async (url: string): Promise<unknown> => {
   if (!TOKEN) throw new HttpError(502, 'El buscador de direcciones no está configurado. Intenta más tarde.');
   await reserveMapboxCall('mapbox_geocoding', 'mapbox_geocoding_daily_cap', 2000);
-  const url = `${BASE}${path}?${new URLSearchParams({ language: 'es', access_token: TOKEN, ...params })}`;
   let res: Response;
   try {
     res = await fetch(url, { signal: AbortSignal.timeout(8000) });
@@ -107,6 +114,26 @@ const call = async (path: string, params: Record<string, string>): Promise<unkno
   return res.json();
 };
 
+/** Geocoding v6 (reverso — tocar el mapa). */
+const callGeocoding = (path: string, params: Record<string, string>): Promise<unknown> =>
+  request(`${GEOCODING_BASE}${path}?${new URLSearchParams({ language: 'es', access_token: TOKEN, ...params })}`);
+
+/** Search Box API (búsqueda de lugares) con los parámetros fijos de Trujillo. */
+const callSearchBox = (q: string): Promise<unknown> =>
+  request(
+    `${SEARCHBOX_BASE}/forward?${new URLSearchParams({
+      q,
+      access_token: TOKEN,
+      language: 'es',
+      country: 'PE',
+      limit: '5',
+      proximity: TRUJILLO_PROXIMITY,
+      bbox: TRUJILLO_BBOX,
+      types: SEARCH_TYPES,
+      auto_complete: 'true',
+    })}`,
+  );
+
 const toResult = (f: MapboxFeature): GeoResult => ({
   address: shortAddress(f),
   lat: f.properties.coordinates.latitude,
@@ -115,7 +142,7 @@ const toResult = (f: MapboxFeature): GeoResult => ({
 
 // ---------------------------------------------------------------- Respaldo: Nominatim/OpenStreetMap
 // Mapbox a veces no tiene direcciones informales reales de Trujillo (urbanizaciones,
-// asentamientos humanos). Cuando da menos de 2 resultados, se completa con Nominatim,
+// asentamientos humanos). Cuando da 0 resultados, se completa con Nominatim,
 // sin costo (servidor público de OSM) pero con su política de uso: máx. 1 solicitud
 // por segundo y un User-Agent identificando la app.
 const NOMINATIM_BASE = process.env.NOMINATIM_URL || 'https://nominatim.openstreetmap.org';
@@ -159,13 +186,13 @@ export const searchAddress = async (rawQuery: unknown): Promise<GeoResult[]> => 
   return cached(`s:${q.toLowerCase()}`, async () => {
     let mapboxResults: GeoResult[] = [];
     try {
-      const data = (await call('/forward', { q, country: 'pe', proximity: TRUJILLO_PROXIMITY, limit: '6' })) as MapboxFeatureCollection;
+      const data = (await callSearchBox(q)) as MapboxFeatureCollection;
       const features = Array.isArray(data?.features) ? data.features : [];
       mapboxResults = features.map(toResult).filter((r) => Number.isFinite(r.lat) && Number.isFinite(r.lng));
     } catch {
       mapboxResults = []; // Mapbox falló (o cortó por el freno de gasto): se intenta igual con Nominatim.
     }
-    if (mapboxResults.length >= 2) return mapboxResults;
+    if (mapboxResults.length > 0) return mapboxResults;
 
     const osmResults = await searchNominatim(q).catch(() => [] as GeoResult[]);
     if (osmResults.length === 0) return mapboxResults;
@@ -188,7 +215,7 @@ export const reverseGeocode = async (rawLat: unknown, rawLng: unknown): Promise<
   // ~11 m de precisión en la llave para aprovechar el caché.
   const key = `r:${lat.toFixed(4)},${lng.toFixed(4)}`;
   const [hit] = await cached(key, async () => {
-    const data = (await call('/reverse', { longitude: String(lng), latitude: String(lat), limit: '1' })) as MapboxFeatureCollection;
+    const data = (await callGeocoding('/reverse', { longitude: String(lng), latitude: String(lat), limit: '1' })) as MapboxFeatureCollection;
     const feature = data?.features?.[0];
     if (!feature) return [{ address: `Punto en el mapa (${lat.toFixed(5)}, ${lng.toFixed(5)})`, lat, lng }];
     return [{ ...toResult(feature), lat, lng }];

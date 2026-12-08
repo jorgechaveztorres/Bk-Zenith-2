@@ -44,6 +44,19 @@ const mockReverseResponse = {
 
 const mockEmptyResponse = { features: [] };
 
+const mockSingleResponse = {
+  features: [
+    {
+      properties: {
+        name: 'Av. Larco',
+        place_formatted: 'Trujillo, La Libertad, Perú',
+        full_address: 'Av. Larco 500, Trujillo, La Libertad, Perú',
+        coordinates: { longitude: -79.0315, latitude: -8.1130 },
+      },
+    },
+  ],
+};
+
 let lastUrl = '';
 let nominatimCalls = 0;
 const qOf = (url: string): string => new URL(url).searchParams.get('q') || '';
@@ -64,7 +77,9 @@ const qOf = (url: string): string => new URL(url).searchParams.get('q') || '';
   const body = url.includes('/forward')
     ? qOf(url).includes('zzz_no_existe') || qOf(url).includes('FALLBACK_TEST')
       ? mockEmptyResponse
-      : mockForwardResponse
+      : qOf(url).includes('SINGLE_RESULT_TEST')
+        ? mockSingleResponse
+        : mockForwardResponse
     : mockReverseResponse;
   return { ok: true, json: async () => body } as Response;
 };
@@ -81,9 +96,15 @@ async function main() {
 
   console.log('1) searchAddress — construye bien la URL y el contrato de salida');
   const results = await searchAddress('Av España Trujillo');
-  check('URL usa /forward', lastUrl.includes('/forward'));
+  check('usa Search Box API (searchbox/v1/forward)', lastUrl.includes('/search/searchbox/v1/forward'));
   check('URL incluye access_token', lastUrl.includes('access_token=fake-token-para-test'));
-  check('URL incluye country=pe', lastUrl.includes('country=pe'));
+  check('URL incluye language=es', lastUrl.includes('language=es'));
+  check('URL incluye country=PE', lastUrl.includes('country=PE'));
+  check('URL incluye limit=5', lastUrl.includes('limit=5'));
+  check('URL incluye proximity fijo de Trujillo', lastUrl.includes(encodeURIComponent('-79.0295,-8.1117')));
+  check('URL incluye bbox fijo de Trujillo', lastUrl.includes(encodeURIComponent('-79.15,-8.20,-78.90,-8.02')));
+  check('URL incluye types pedidos', lastUrl.includes(encodeURIComponent('address,place,poi,neighborhood,locality')));
+  check('URL incluye auto_complete=true', lastUrl.includes('auto_complete=true'));
   check('devuelve 2 resultados', results.length === 2);
   check('address = full_address cuando existe', results[0].address === 'Av. España 123, Centro, Trujillo, La Libertad, Perú');
   check('address cae a name+place_formatted si no hay full_address', results[1].address === 'Av. España (otro tramo), Trujillo, La Libertad, Perú');
@@ -101,6 +122,7 @@ async function main() {
   console.log('4) reverseGeocode — contrato de salida');
   const place = await reverseGeocode(-8.1116, -79.0299);
   check('URL usa /reverse', lastUrl.includes('/reverse'));
+  check('reverso sigue en Geocoding v6 (no Search Box)', lastUrl.includes('/search/geocode/v6/reverse'));
   check('URL incluye longitude/latitude', lastUrl.includes('longitude=-79.0299') && lastUrl.includes('latitude=-8.1116'));
   check('address correcto', place.address === 'Plaza de Armas, Centro, Trujillo, La Libertad, Perú');
   check('lat/lng = los enviados (no los de Mapbox)', place.lat === -8.1116 && place.lng === -79.0299);
@@ -129,6 +151,12 @@ async function main() {
   check('quitó "Mz."', !/\bmz\b/i.test(cleanedQ));
   check('quitó "Lt."', !/\blt\b/i.test(cleanedQ));
   check('conservó el resto de la dirección', cleanedQ.includes('Las Flores') && cleanedQ.includes('5'));
+
+  console.log('9b) con 1 resultado de Mapbox YA NO cae a Nominatim (antes caía con <2)');
+  const callsBeforeSingle = nominatimCalls;
+  const single = await searchAddress('SINGLE_RESULT_TEST Av Larco');
+  check('no llamó a Nominatim con 1 resultado de Mapbox', nominatimCalls === callsBeforeSingle);
+  check('devuelve el único resultado de Mapbox', single.length === 1 && single[0].address.includes('Larco'));
 
   console.log('9) respaldo Nominatim — Mapbox sin resultados -> OpenStreetMap');
   const callsBefore = nominatimCalls;
