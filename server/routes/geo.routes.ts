@@ -4,6 +4,7 @@ import { requireSession } from '../middlewares/session.middleware';
 import { searchAddress, reverseGeocode, autocompleteAddress, getPlaceDetails } from '../services/geocode.service';
 import { getDrivingRoute } from '../services/route.service';
 import { HttpError } from '../services/http-error';
+import { getRoutePreview, getMapConfig } from '../services/route-preview.service';
 
 const router = Router();
 router.use(requireSession);
@@ -45,5 +46,13 @@ router.get('/details', handle(async (req) => ({
 router.get('/route', handle(async (req) => ({
   route: await getDrivingRoute(req.query.originLat, req.query.originLng, req.query.destLat, req.query.destLng),
 })));
+
+/** GET /api/geo/route-preview?originLat=&originLng=&destLat=&destLng= — polilínea por calles (Google, respaldo Mapbox). */
+router.get('/route-preview', handle(async (req) => ({
+  route: await getRoutePreview(req.query.originLat, req.query.originLng, req.query.destLat, req.query.destLng),
+})));
+
+/** GET /api/geo/map-config — key pública del mapa de Google (o null para usar el mapa gratis). */
+router.get('/map-config', handle(async () => getMapConfig()));
 
 export default router;

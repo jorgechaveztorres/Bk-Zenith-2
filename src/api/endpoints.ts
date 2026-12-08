@@ -21,7 +21,7 @@ import type {
   ApiZenithRoute, ApiZenithRouteQuote, ApiZenithRouteStopInput,
   ApiReputation, ApiTip, TipCustody,
   ApiDriverReward, ApiDriverRewardRedemption,
-  GeoPoint, ApiDrivingRoute, PlaceSuggestion,
+  GeoPoint, ApiDrivingRoute, ApiRoutePreview, PlaceSuggestion,
 } from './types';
 
 export const MIN_PASSWORD = 6;
@@ -662,4 +662,12 @@ export const GeoApi = {
       'GET',
       `/geo/route?originLat=${origin.lat}&originLng=${origin.lng}&destLat=${destination.lat}&destLng=${destination.lng}`,
     )).route,
+  /** Polilínea por calles para el mapa del cliente (Google Routes; respaldo Mapbox). */
+  routePreview: async (origin: GeoPoint, destination: GeoPoint) =>
+    (await api<{ route: ApiRoutePreview }>(
+      'GET',
+      `/geo/route-preview?originLat=${origin.lat}&originLng=${origin.lng}&destLat=${destination.lat}&destLng=${destination.lng}`,
+    )).route,
+  /** Key pública del mapa de Google; null = usar el mapa gratis. */
+  mapConfig: () => api<{ googleMapsKey: string | null }>('GET', '/geo/map-config'),
 };

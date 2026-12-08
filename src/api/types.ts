@@ -58,6 +58,14 @@ export interface ApiDrivingRoute {
   steps: ApiRouteStep[];
 }
 
+/** Polilínea por calles para el mapa del cliente (Google Routes o respaldo Mapbox). */
+export interface ApiRoutePreview {
+  distanceM: number;
+  durationS: number;
+  geometry: [number, number][];
+  source: 'google' | 'mapbox';
+}
+
 export interface Place extends GeoPoint {
   address: string;
 }
