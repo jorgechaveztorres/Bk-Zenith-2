@@ -4620,6 +4620,62 @@ var gate = realGate;
 var reserveMapboxCall = (provider, capSettingKey, defaultCap) => gate(provider, capSettingKey, defaultCap);
 
 // server/services/geocode.service.ts
+var PLACES_BASE = process.env.GOOGLE_PLACES_URL || "https://places.googleapis.com/v1";
+var GOOGLE_PLACES_KEY = process.env.GOOGLE_MAPS_PLATFORM_KEY || process.env.GOOGLE_MAPS_API_KEY || "";
+var TRUJILLO_CIRCLE = { latitude: -8.1118, longitude: -79.0286, radius: 25e3 };
+var autocompleteAddress = async (rawQuery, rawSessionToken) => {
+  const query = typeof rawQuery === "string" ? rawQuery.trim().replace(/\s+/g, " ").slice(0, 120) : "";
+  const sessionToken = typeof rawSessionToken === "string" ? rawSessionToken.slice(0, 100) : "";
+  if (query.length < 3) throw new HttpError(400, "Escribe al menos 3 letras.");
+  if (!sessionToken) throw new HttpError(400, "Falta el token de sesi\xF3n.");
+  if (!GOOGLE_PLACES_KEY) throw new HttpError(502, "El buscador de direcciones no est\xE1 configurado. Intenta m\xE1s tarde.");
+  let res;
+  try {
+    res = await fetch(`${PLACES_BASE}/places:autocomplete`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Goog-Api-Key": GOOGLE_PLACES_KEY },
+      body: JSON.stringify({
+        input: query,
+        sessionToken,
+        languageCode: "es",
+        includedRegionCodes: ["pe"],
+        locationBias: { circle: TRUJILLO_CIRCLE }
+      }),
+      signal: AbortSignal.timeout(8e3)
+    });
+  } catch {
+    throw new HttpError(502, "El buscador de direcciones no responde. Intenta de nuevo.");
+  }
+  if (!res.ok) throw new HttpError(502, "El buscador de direcciones no responde. Intenta de nuevo.");
+  const data = await res.json().catch(() => null);
+  const suggestions = Array.isArray(data?.suggestions) ? data.suggestions : [];
+  return suggestions.map((s) => ({ placeId: s.placePrediction?.placeId || "", address: (s.placePrediction?.text?.text || "").slice(0, 255) })).filter((s) => s.placeId && s.address);
+};
+var getPlaceDetails = async (rawPlaceId, rawSessionToken) => {
+  const placeId = typeof rawPlaceId === "string" ? rawPlaceId.trim().slice(0, 200) : "";
+  const sessionToken = typeof rawSessionToken === "string" ? rawSessionToken.slice(0, 100) : "";
+  if (!placeId) throw new HttpError(400, "Falta el lugar elegido.");
+  if (!sessionToken) throw new HttpError(400, "Falta el token de sesi\xF3n.");
+  if (!GOOGLE_PLACES_KEY) throw new HttpError(502, "El buscador de direcciones no est\xE1 configurado. Intenta m\xE1s tarde.");
+  await reserveMapboxCall("google_places_details", "google_places_details_daily_cap", 300);
+  let res;
+  try {
+    res = await fetch(`${PLACES_BASE}/places/${encodeURIComponent(placeId)}?${new URLSearchParams({ sessionToken, languageCode: "es" })}`, {
+      headers: { "X-Goog-Api-Key": GOOGLE_PLACES_KEY, "X-Goog-FieldMask": "formattedAddress,location" },
+      signal: AbortSignal.timeout(8e3)
+    });
+  } catch {
+    throw new HttpError(502, "El buscador de direcciones no responde. Intenta de nuevo.");
+  }
+  if (!res.ok) throw new HttpError(502, "El buscador de direcciones no responde. Intenta de nuevo.");
+  const data = await res.json().catch(() => null);
+  const lat = Number(data?.location?.latitude);
+  const lng = Number(data?.location?.longitude);
+  if (!data?.formattedAddress || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+    throw new HttpError(502, "No se pudo ubicar esa direcci\xF3n. Intenta de nuevo.");
+  }
+  return { address: data.formattedAddress.slice(0, 255), lat, lng };
+};
 var GEOCODING_BASE = process.env.MAPBOX_GEOCODING_URL || "https://api.mapbox.com/search/geocode/v6";
 var SEARCHBOX_BASE = process.env.MAPBOX_SEARCHBOX_URL || "https://api.mapbox.com/search/searchbox/v1";
 var TOKEN = process.env.MAPBOX_TOKEN || "";
@@ -4843,6 +4899,12 @@ var handle5 = (fn) => async (req, res) => {
 };
 router6.get("/search", handle5(async (req) => ({ results: await searchAddress(req.query.q) })));
 router6.get("/reverse", handle5(async (req) => ({ place: await reverseGeocode(req.query.lat, req.query.lng) })));
+router6.get("/autocomplete", handle5(async (req) => ({
+  suggestions: await autocompleteAddress(req.query.q, req.query.sessionToken)
+})));
+router6.get("/details", handle5(async (req) => ({
+  place: await getPlaceDetails(req.query.placeId, req.query.sessionToken)
+})));
 router6.get("/route", handle5(async (req) => ({
   route: await getDrivingRoute(req.query.originLat, req.query.originLng, req.query.destLat, req.query.destLng)
 })));
