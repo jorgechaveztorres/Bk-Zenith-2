@@ -1,6 +1,6 @@
 {
 	"appId": "com.zenith.app",
-	"appName": "Zénith Master",
+	"appName": "Zénith",
 	"webDir": "dist",
 	"server": {
 		"androidScheme": "https",
