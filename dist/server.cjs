@@ -4623,12 +4623,44 @@ var reserveMapboxCall = (provider, capSettingKey, defaultCap) => gate(provider, 
 var PLACES_BASE = process.env.GOOGLE_PLACES_URL || "https://places.googleapis.com/v1";
 var GOOGLE_PLACES_KEY = process.env.GOOGLE_MAPS_PLATFORM_KEY || process.env.GOOGLE_MAPS_API_KEY || "";
 var TRUJILLO_CIRCLE = { latitude: -8.1118, longitude: -79.0286, radius: 25e3 };
+var FALLBACK_PREFIX = "fb:";
+var GOOGLE_COOLDOWN_MS = 5 * 60 * 1e3;
+var googleDownUntil = 0;
+var encodeFallback = (r) => FALLBACK_PREFIX + Buffer.from(JSON.stringify({ a: r.address, lat: r.lat, lng: r.lng }), "utf8").toString("base64url");
+var decodeFallback = (placeId) => {
+  try {
+    const raw = JSON.parse(Buffer.from(placeId.slice(FALLBACK_PREFIX.length), "base64url").toString("utf8"));
+    const lat = Number(raw.lat);
+    const lng = Number(raw.lng);
+    const address = typeof raw.a === "string" ? raw.a.trim().slice(0, 255) : "";
+    if (address && Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+      return { address, lat, lng };
+    }
+  } catch {
+  }
+  throw new HttpError(400, "No se pudo ubicar esa direcci\xF3n. Busca de nuevo.");
+};
+var fallbackSuggestions = async (query) => {
+  const results = await searchAddress(query);
+  return results.map((r) => ({ placeId: encodeFallback(r), address: r.address.slice(0, 255) }));
+};
+var markGoogleDown = (reason) => {
+  googleDownUntil = Date.now() + GOOGLE_COOLDOWN_MS;
+  console.warn(`[GEO] Google Places no disponible (${reason}); se usa el buscador de respaldo por 5 min.`);
+};
 var autocompleteAddress = async (rawQuery, rawSessionToken) => {
   const query = typeof rawQuery === "string" ? rawQuery.trim().replace(/\s+/g, " ").slice(0, 120) : "";
   const sessionToken = typeof rawSessionToken === "string" ? rawSessionToken.slice(0, 100) : "";
   if (query.length < 3) throw new HttpError(400, "Escribe al menos 3 letras.");
   if (!sessionToken) throw new HttpError(400, "Falta el token de sesi\xF3n.");
-  if (!GOOGLE_PLACES_KEY) throw new HttpError(502, "El buscador de direcciones no est\xE1 configurado. Intenta m\xE1s tarde.");
+  if (!GOOGLE_PLACES_KEY || Date.now() < googleDownUntil) return fallbackSuggestions(query);
+  const google = await googleAutocomplete(query, sessionToken).catch((err) => {
+    markGoogleDown(err instanceof Error ? err.message : "error");
+    return null;
+  });
+  return google ?? fallbackSuggestions(query);
+};
+var googleAutocomplete = async (query, sessionToken) => {
   let res;
   try {
     res = await fetch(`${PLACES_BASE}/places:autocomplete`, {
@@ -4644,17 +4676,18 @@ var autocompleteAddress = async (rawQuery, rawSessionToken) => {
       signal: AbortSignal.timeout(8e3)
     });
   } catch {
-    throw new HttpError(502, "El buscador de direcciones no responde. Intenta de nuevo.");
+    throw new Error("sin respuesta");
   }
-  if (!res.ok) throw new HttpError(502, "El buscador de direcciones no responde. Intenta de nuevo.");
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = await res.json().catch(() => null);
   const suggestions = Array.isArray(data?.suggestions) ? data.suggestions : [];
   return suggestions.map((s) => ({ placeId: s.placePrediction?.placeId || "", address: (s.placePrediction?.text?.text || "").slice(0, 255) })).filter((s) => s.placeId && s.address);
 };
 var getPlaceDetails = async (rawPlaceId, rawSessionToken) => {
-  const placeId = typeof rawPlaceId === "string" ? rawPlaceId.trim().slice(0, 200) : "";
+  const placeId = typeof rawPlaceId === "string" ? rawPlaceId.trim().slice(0, 1200) : "";
   const sessionToken = typeof rawSessionToken === "string" ? rawSessionToken.slice(0, 100) : "";
   if (!placeId) throw new HttpError(400, "Falta el lugar elegido.");
+  if (placeId.startsWith(FALLBACK_PREFIX)) return decodeFallback(placeId);
   if (!sessionToken) throw new HttpError(400, "Falta el token de sesi\xF3n.");
   if (!GOOGLE_PLACES_KEY) throw new HttpError(502, "El buscador de direcciones no est\xE1 configurado. Intenta m\xE1s tarde.");
   await reserveMapboxCall("google_places_details", "google_places_details_daily_cap", 300);
