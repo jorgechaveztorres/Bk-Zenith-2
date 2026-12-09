@@ -31,13 +31,62 @@ const GOOGLE_PLACES_KEY = process.env.GOOGLE_MAPS_PLATFORM_KEY || process.env.GO
 /** Centro de Trujillo + 25 km de radio: mismo criterio que TRUJILLO_PROXIMITY/TRUJILLO_BBOX de Mapbox. */
 const TRUJILLO_CIRCLE = { latitude: -8.1118, longitude: -79.0286, radius: 25000.0 };
 
+// ---- Respaldo: si Google falla, el buscador usa Mapbox/Nominatim (searchAddress).
+// La sugerencia de respaldo ya trae sus coordenadas dentro del placeId ("fb:..."),
+// así que al elegirla no se llama a Google ni se cobra nada.
+const FALLBACK_PREFIX = 'fb:';
+/** Tras un fallo de Google, no se le vuelve a llamar durante este tiempo (evita esperar en cada letra). */
+const GOOGLE_COOLDOWN_MS = 5 * 60 * 1000;
+let googleDownUntil = 0;
+
+const encodeFallback = (r: GeoResult): string =>
+  FALLBACK_PREFIX + Buffer.from(JSON.stringify({ a: r.address, lat: r.lat, lng: r.lng }), 'utf8').toString('base64url');
+
+const decodeFallback = (placeId: string): GeoResult => {
+  try {
+    const raw = JSON.parse(Buffer.from(placeId.slice(FALLBACK_PREFIX.length), 'base64url').toString('utf8')) as { a?: unknown; lat?: unknown; lng?: unknown };
+    const lat = Number(raw.lat);
+    const lng = Number(raw.lng);
+    const address = typeof raw.a === 'string' ? raw.a.trim().slice(0, 255) : '';
+    if (address && Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+      return { address, lat, lng };
+    }
+  } catch {
+    // cae al error de abajo
+  }
+  throw new HttpError(400, 'No se pudo ubicar esa dirección. Busca de nuevo.');
+};
+
+const fallbackSuggestions = async (query: string): Promise<GeoSuggestion[]> => {
+  const results = await searchAddress(query);
+  return results.map((r) => ({ placeId: encodeFallback(r), address: r.address.slice(0, 255) }));
+};
+
+const markGoogleDown = (reason: string): void => {
+  googleDownUntil = Date.now() + GOOGLE_COOLDOWN_MS;
+  console.warn(`[GEO] Google Places no disponible (${reason}); se usa el buscador de respaldo por 5 min.`);
+};
+
+/** Solo para pruebas. */
+export const resetGooglePlacesCooldown = (): void => {
+  googleDownUntil = 0;
+};
+
 export const autocompleteAddress = async (rawQuery: unknown, rawSessionToken: unknown): Promise<GeoSuggestion[]> => {
   const query = typeof rawQuery === 'string' ? rawQuery.trim().replace(/\s+/g, ' ').slice(0, 120) : '';
   const sessionToken = typeof rawSessionToken === 'string' ? rawSessionToken.slice(0, 100) : '';
   if (query.length < 3) throw new HttpError(400, 'Escribe al menos 3 letras.');
   if (!sessionToken) throw new HttpError(400, 'Falta el token de sesión.');
-  if (!GOOGLE_PLACES_KEY) throw new HttpError(502, 'El buscador de direcciones no está configurado. Intenta más tarde.');
+  if (!GOOGLE_PLACES_KEY || Date.now() < googleDownUntil) return fallbackSuggestions(query);
 
+  const google = await googleAutocomplete(query, sessionToken).catch((err: unknown) => {
+    markGoogleDown(err instanceof Error ? err.message : 'error');
+    return null;
+  });
+  return google ?? fallbackSuggestions(query);
+};
+
+const googleAutocomplete = async (query: string, sessionToken: string): Promise<GeoSuggestion[]> => {
   let res: Response;
   try {
     res = await fetch(`${PLACES_BASE}/places:autocomplete`, {
@@ -53,9 +102,9 @@ export const autocompleteAddress = async (rawQuery: unknown, rawSessionToken: un
       signal: AbortSignal.timeout(8000),
     });
   } catch {
-    throw new HttpError(502, 'El buscador de direcciones no responde. Intenta de nuevo.');
+    throw new Error('sin respuesta');
   }
-  if (!res.ok) throw new HttpError(502, 'El buscador de direcciones no responde. Intenta de nuevo.');
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
   interface AutocompleteResponse {
     suggestions?: Array<{ placePrediction?: { placeId?: string; text?: { text?: string } } }>;
@@ -68,9 +117,10 @@ export const autocompleteAddress = async (rawQuery: unknown, rawSessionToken: un
 };
 
 export const getPlaceDetails = async (rawPlaceId: unknown, rawSessionToken: unknown): Promise<GeoResult> => {
-  const placeId = typeof rawPlaceId === 'string' ? rawPlaceId.trim().slice(0, 200) : '';
+  const placeId = typeof rawPlaceId === 'string' ? rawPlaceId.trim().slice(0, 1200) : '';
   const sessionToken = typeof rawSessionToken === 'string' ? rawSessionToken.slice(0, 100) : '';
   if (!placeId) throw new HttpError(400, 'Falta el lugar elegido.');
+  if (placeId.startsWith(FALLBACK_PREFIX)) return decodeFallback(placeId);
   if (!sessionToken) throw new HttpError(400, 'Falta el token de sesión.');
   if (!GOOGLE_PLACES_KEY) throw new HttpError(502, 'El buscador de direcciones no está configurado. Intenta más tarde.');
 
