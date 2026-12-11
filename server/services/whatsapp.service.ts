@@ -69,9 +69,19 @@ class CloudApiSender implements WhatsappSender {
       throw new HttpError(502, 'No se pudo enviar el código por WhatsApp. Intenta de nuevo.');
     }
     if (!res.ok) {
-      // Solo el código de error de Meta; nunca el número ni el código de verificación.
-      const body = (await res.json().catch(() => null)) as { error?: { code?: number } } | null;
-      console.error(`[WHATSAPP] Meta respondió ${res.status} (error ${body?.error?.code ?? '?'})`);
+      // Error completo de Meta para diagnosticar; nunca el número del cliente ni el código de verificación.
+      const body = (await res.json().catch(() => null)) as {
+        error?: { code?: number; error_subcode?: number; type?: string; message?: string; fbtrace_id?: string;
+          error_data?: { details?: string } };
+      } | null;
+      const e = body?.error;
+      const clean = (s: unknown) => String(s ?? '').replace(/\d{6,}/g, '[num]').slice(0, 300);
+      console.error(
+        `[WHATSAPP] Meta respondió ${res.status} (error ${e?.code ?? '?'}` +
+        `${e?.error_subcode ? `/${e.error_subcode}` : ''}) tipo=${e?.type ?? '?'} ` +
+        `mensaje="${clean(e?.message)}" detalle="${clean(e?.error_data?.details)}" fbtrace=${e?.fbtrace_id ?? '?'} ` +
+        `plantilla=${this.template} idioma=${this.lang}`
+      );
       throw new HttpError(502, 'No se pudo enviar el código por WhatsApp. Revisa que el número tenga WhatsApp.');
     }
   }
