@@ -22,11 +22,11 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
 ));
 
 // server.ts
-var import_express22 = __toESM(require("express"), 1);
-var import_path9 = __toESM(require("path"), 1);
+var import_express23 = __toESM(require("express"), 1);
+var import_path11 = __toESM(require("path"), 1);
 
 // server/app.ts
-var import_express21 = __toESM(require("express"), 1);
+var import_express22 = __toESM(require("express"), 1);
 
 // server/middlewares/security.middleware.ts
 var import_helmet = __toESM(require("helmet"), 1);
@@ -151,15 +151,15 @@ var errorHandler = (err, req, res, next) => {
 };
 
 // server/routes/index.ts
-var import_express20 = require("express");
+var import_express21 = require("express");
 
 // server/routes/ride.routes.ts
 var import_express = require("express");
 
 // server/services/auth.service.ts
-var import_crypto2 = __toESM(require("crypto"), 1);
-var import_fs = __toESM(require("fs"), 1);
-var import_path = __toESM(require("path"), 1);
+var import_crypto3 = __toESM(require("crypto"), 1);
+var import_fs2 = __toESM(require("fs"), 1);
+var import_path2 = __toESM(require("path"), 1);
 var import_bcryptjs = __toESM(require("bcryptjs"), 1);
 var import_jsonwebtoken = __toESM(require("jsonwebtoken"), 1);
 
@@ -264,6 +264,366 @@ var getEmailSender = () => {
   return sender;
 };
 
+// server/services/whatsapp.service.ts
+var import_crypto2 = __toESM(require("crypto"), 1);
+var WA_CODE_LENGTH = 4;
+var CODE_TTL_MIN = 10;
+var MAX_ATTEMPTS = 3;
+var MAX_SENDS_PER_HOUR = 4;
+var LOCK_MINUTES = 60;
+var GRAPH_URL = process.env.WHATSAPP_GRAPH_URL || "https://graph.facebook.com/v21.0";
+var CloudApiSender = class {
+  constructor(token, phoneNumberId, template, lang) {
+    this.token = token;
+    this.phoneNumberId = phoneNumberId;
+    this.template = template;
+    this.lang = lang;
+  }
+  async sendCode(phoneE164, code) {
+    let res;
+    try {
+      res = await fetch(`${GRAPH_URL}/${encodeURIComponent(this.phoneNumberId)}/messages`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${this.token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          messaging_product: "whatsapp",
+          to: phoneE164.replace(/^\+/, ""),
+          type: "template",
+          template: {
+            name: this.template,
+            language: { code: this.lang },
+            components: [
+              { type: "body", parameters: [{ type: "text", text: code }] },
+              // Botón "Copiar código" de la plantilla de autenticación.
+              { type: "button", sub_type: "url", index: "0", parameters: [{ type: "text", text: code }] }
+            ]
+          }
+        }),
+        signal: AbortSignal.timeout(1e4)
+      });
+    } catch {
+      throw new HttpError(502, "No se pudo enviar el c\xF3digo por WhatsApp. Intenta de nuevo.");
+    }
+    if (!res.ok) {
+      const body = await res.json().catch(() => null);
+      console.error(`[WHATSAPP] Meta respondi\xF3 ${res.status} (error ${body?.error?.code ?? "?"})`);
+      throw new HttpError(502, "No se pudo enviar el c\xF3digo por WhatsApp. Revisa que el n\xFAmero tenga WhatsApp.");
+    }
+  }
+};
+var ConsoleSender = class {
+  async sendCode(phoneE164, code) {
+    console.error(`[WHATSAPP-PRUEBA] a ${phoneE164}: ${code} es tu c\xF3digo de verificaci\xF3n.`);
+  }
+};
+var override = null;
+var getWhatsappSender = () => {
+  if (override) return override;
+  const token = process.env.WHATSAPP_TOKEN || "";
+  const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID || "";
+  const template = process.env.WHATSAPP_TEMPLATE_NAME || "";
+  if (token && phoneNumberId && template) {
+    return new CloudApiSender(token, phoneNumberId, template, process.env.WHATSAPP_TEMPLATE_LANG || "es");
+  }
+  if (process.env.WHATSAPP_PROVIDER === "console" && process.env.NODE_ENV !== "production") return new ConsoleSender();
+  throw new HttpError(503, "La verificaci\xF3n por WhatsApp a\xFAn no est\xE1 disponible. Intenta m\xE1s tarde.");
+};
+var hashCode = (phone, purpose, code) => import_crypto2.default.createHash("sha256").update(`${jwtSecret()}|wa|${phone}|${purpose}|${code}`).digest("hex");
+var assertNotLocked = async (exec, phone) => {
+  const [rows] = await exec.query(
+    "SELECT TIMESTAMPDIFF(MINUTE, NOW(3), locked_until) AS mins FROM whatsapp_otp_locks WHERE phone = ? AND locked_until > NOW(3)",
+    [phone]
+  );
+  if (rows[0]) {
+    const mins = Math.max(1, Number(rows[0].mins) + 1);
+    throw new HttpError(429, `Por seguridad, este n\xFAmero est\xE1 bloqueado ${mins} min. Intenta despu\xE9s.`);
+  }
+};
+var lock = async (exec, phone, reason) => {
+  await exec.execute(
+    `INSERT INTO whatsapp_otp_locks (phone, locked_until, reason) VALUES (?, NOW(3) + INTERVAL ${LOCK_MINUTES} MINUTE, ?)
+     ON DUPLICATE KEY UPDATE locked_until = VALUES(locked_until), reason = VALUES(reason)`,
+    [phone, reason]
+  );
+};
+var sendWhatsappCode = async (phone, purpose) => {
+  const pool2 = getPool();
+  await assertNotLocked(pool2, phone);
+  const [rows] = await pool2.query(
+    "SELECT COUNT(*) AS n FROM whatsapp_otps WHERE phone = ? AND created_at > NOW(3) - INTERVAL 1 HOUR",
+    [phone]
+  );
+  if (Number(rows[0]?.n || 0) >= MAX_SENDS_PER_HOUR) {
+    await lock(pool2, phone, "RESENDS");
+    throw new HttpError(429, `Pediste demasiados c\xF3digos. Este n\xFAmero queda bloqueado ${LOCK_MINUTES} min.`);
+  }
+  const sender2 = getWhatsappSender();
+  const code = import_crypto2.default.randomInt(0, 10 ** WA_CODE_LENGTH).toString().padStart(WA_CODE_LENGTH, "0");
+  await pool2.execute("UPDATE whatsapp_otps SET used_at = NOW(3) WHERE phone = ? AND purpose = ? AND used_at IS NULL", [phone, purpose]);
+  await pool2.execute(
+    `INSERT INTO whatsapp_otps (phone, purpose, code_hash, expires_at) VALUES (?, ?, ?, NOW(3) + INTERVAL ${CODE_TTL_MIN} MINUTE)`,
+    [phone, purpose, hashCode(phone, purpose, code)]
+  );
+  await sender2.sendCode(phone, code);
+};
+var consumeWhatsappCode = async (conn, phone, purpose, code) => {
+  if (typeof code !== "string" || !new RegExp(`^\\d{${WA_CODE_LENGTH}}$`).test(code)) {
+    throw new HttpError(400, `El c\xF3digo tiene ${WA_CODE_LENGTH} n\xFAmeros.`);
+  }
+  await assertNotLocked(conn, phone);
+  const [rows] = await conn.query(
+    `SELECT id, code_hash, attempts FROM whatsapp_otps
+     WHERE phone = ? AND purpose = ? AND used_at IS NULL AND expires_at > NOW(3)
+     ORDER BY id DESC LIMIT 1`,
+    [phone, purpose]
+  );
+  const otp = rows[0];
+  if (!otp) throw new HttpError(400, "El c\xF3digo venci\xF3 o no existe. Pide uno nuevo.");
+  const ok = import_crypto2.default.timingSafeEqual(Buffer.from(String(otp.code_hash), "hex"), Buffer.from(hashCode(phone, purpose, code), "hex"));
+  if (!ok) {
+    const pool2 = getPool();
+    const attempts = Number(otp.attempts) + 1;
+    await pool2.execute("UPDATE whatsapp_otps SET attempts = ? WHERE id = ?", [attempts, otp.id]);
+    if (attempts >= MAX_ATTEMPTS) {
+      await pool2.execute("UPDATE whatsapp_otps SET used_at = NOW(3) WHERE id = ?", [otp.id]);
+      await lock(pool2, phone, "ATTEMPTS");
+      throw new HttpError(429, `C\xF3digo incorrecto ${MAX_ATTEMPTS} veces. Este n\xFAmero queda bloqueado ${LOCK_MINUTES} min.`);
+    }
+    throw new HttpError(400, `C\xF3digo incorrecto. Te quedan ${MAX_ATTEMPTS - attempts} intento(s).`);
+  }
+  const [upd] = await conn.execute("UPDATE whatsapp_otps SET used_at = NOW(3) WHERE id = ? AND used_at IS NULL", [otp.id]);
+  if (upd.affectedRows !== 1) throw new HttpError(400, "El c\xF3digo ya se us\xF3. Pide uno nuevo.");
+};
+
+// server/services/identity.service.ts
+var import_fs = __toESM(require("fs"), 1);
+var import_path = __toESM(require("path"), 1);
+var IDENTITY_UPLOAD_ROOT = import_path.default.join(process.cwd(), "uploads", "identity");
+var ALL_DOC_KINDS = ["DNI_FRONT", "DNI_BACK", "SELFIE_DNI", "PLATE"];
+var requiredDocs = (role) => role === "driver" ? ["DNI_FRONT", "DNI_BACK", "SELFIE_DNI", "PLATE"] : ["DNI_FRONT", "SELFIE_DNI"];
+var normalizeDni = (raw) => {
+  const d = typeof raw === "string" || typeof raw === "number" ? String(raw).replace(/\D/g, "") : "";
+  if (!/^\d{8}$/.test(d)) throw new HttpError(400, "El DNI debe tener 8 d\xEDgitos.");
+  return d;
+};
+var maskDni = (dni) => dni ? `****${dni.slice(-4)}` : null;
+var maskPhone = (phone) => phone ? `${phone.slice(0, 3)} *** ${phone.slice(-3)}` : null;
+var isBlacklisted = async (exec, kind, value) => {
+  const [rows] = await exec.query("SELECT 1 FROM identity_blacklist WHERE kind = ? AND value = ? LIMIT 1", [kind, value]);
+  return Boolean(rows[0]);
+};
+var assertDniAvailable = async (exec, dni, exceptUserId) => {
+  if (await isBlacklisted(exec, "DNI", dni)) throw new HttpError(403, "Este DNI no puede registrarse en Z\xC9NITH. Escribe a soporte.");
+  const [rows] = await exec.query("SELECT id FROM users WHERE dni = ? LIMIT 1", [dni]);
+  if (rows[0] && rows[0].id !== exceptUserId) throw new HttpError(409, "Este DNI ya tiene una cuenta.");
+};
+var assertPhoneAvailable = async (exec, phone, exceptUserId) => {
+  if (await isBlacklisted(exec, "PHONE", phone)) throw new HttpError(403, "Este celular no puede registrarse en Z\xC9NITH. Escribe a soporte.");
+  const [rows] = await exec.query("SELECT id FROM users WHERE phone = ? LIMIT 1", [phone]);
+  if (rows[0] && rows[0].id !== exceptUserId) throw new HttpError(409, "Este celular ya tiene una cuenta.");
+};
+var loadUser = async (exec, userId, lock2 = false) => {
+  const [rows] = await exec.query(
+    `SELECT id, role, dni, phone, phone_verified, identity_status, identity_rejection_reason, is_blocked
+     FROM users WHERE id = ?${lock2 ? " FOR UPDATE" : ""}`,
+    [userId]
+  );
+  if (!rows[0]) throw new HttpError(404, "Cuenta no encontrada.");
+  return rows[0];
+};
+var uploadedKinds = async (exec, userId) => {
+  const [rows] = await exec.query("SELECT kind FROM identity_documents WHERE user_id = ?", [userId]);
+  return rows.map((r) => r.kind);
+};
+var buildView = (u, uploaded) => {
+  const req = requiredDocs(String(u.role));
+  const status = u.identity_status;
+  const docsOk = req.every((k) => uploaded.includes(k));
+  return {
+    role: String(u.role),
+    dniMasked: maskDni(u.dni),
+    hasDni: Boolean(u.dni),
+    phoneMasked: maskPhone(u.phone),
+    phoneVerified: Number(u.phone_verified) === 1,
+    requiredDocs: req,
+    uploadedDocs: uploaded,
+    status,
+    rejectionReason: status === "REJECTED" ? u.identity_rejection_reason ?? null : null,
+    complete: Boolean(u.dni) && Number(u.phone_verified) === 1 && docsOk && (status === "SUBMITTED" || status === "APPROVED")
+  };
+};
+var getIdentity = async (userId) => {
+  const pool2 = getPool();
+  const u = await loadUser(pool2, userId);
+  return buildView(u, await uploadedKinds(pool2, userId));
+};
+var refreshStatus = async (conn, userId) => {
+  const u = await loadUser(conn, userId, true);
+  const uploaded = await uploadedKinds(conn, userId);
+  const ready = Boolean(u.dni) && Number(u.phone_verified) === 1 && requiredDocs(String(u.role)).every((k) => uploaded.includes(k));
+  const current = u.identity_status;
+  let next = current;
+  if (!ready) next = current === "REJECTED" ? "REJECTED" : "INCOMPLETE";
+  else if (current === "INCOMPLETE" || current === "REJECTED") next = "SUBMITTED";
+  if (next !== current) {
+    await conn.execute(
+      `UPDATE users SET identity_status = ?, identity_submitted_at = IF(? = 'SUBMITTED', NOW(3), identity_submitted_at) WHERE id = ?`,
+      [next, next, userId]
+    );
+  }
+};
+var startPhoneVerification = async (userId, phone) => {
+  await assertPhoneAvailable(getPool(), phone, userId);
+  await sendWhatsappCode(phone, "VERIFY_PHONE");
+};
+var completeDniAndPhone = async (userId, rawDni, phone, code) => {
+  const dni = normalizeDni(rawDni);
+  await withTransaction(async (conn) => {
+    const u = await loadUser(conn, userId, true);
+    if (u.dni && u.dni !== dni) throw new HttpError(409, "Tu cuenta ya tiene otro DNI registrado. Escribe a soporte.");
+    await assertDniAvailable(conn, dni, userId);
+    await assertPhoneAvailable(conn, phone, userId);
+    await consumeWhatsappCode(conn, phone, "VERIFY_PHONE", code);
+    await conn.execute(
+      "UPDATE users SET dni = ?, phone = ?, phone_verified = 1, phone_verified_at = NOW(3) WHERE id = ?",
+      [dni, phone, userId]
+    );
+    await conn.execute(
+      `INSERT INTO audit_logs (actor_id, actor_role, action, target_type, target_id) VALUES (?, ?, 'IDENTITY_PHONE_VERIFIED', 'user', ?)`,
+      [userId, String(u.role), userId]
+    );
+    await refreshStatus(conn, userId);
+  });
+  return getIdentity(userId);
+};
+var safeUnlink = (rel) => {
+  const full = import_path.default.join(IDENTITY_UPLOAD_ROOT, rel);
+  if (full.startsWith(IDENTITY_UPLOAD_ROOT)) import_fs.default.promises.unlink(full).catch(() => void 0);
+};
+var saveIdentityPhotos = async (userId, files) => {
+  const entries = Object.entries(files).filter(([, rel]) => Boolean(rel));
+  const u0 = await loadUser(getPool(), userId);
+  const allowed = requiredDocs(String(u0.role));
+  for (const [kind, rel] of entries) {
+    if (!allowed.includes(kind)) {
+      safeUnlink(rel);
+      throw new HttpError(400, "Esa foto no corresponde a tu tipo de cuenta.");
+    }
+  }
+  if (entries.length === 0) throw new HttpError(400, "Sube al menos una foto.");
+  const replaced = [];
+  await withTransaction(async (conn) => {
+    const u = await loadUser(conn, userId, true);
+    if (u.identity_status === "APPROVED") throw new HttpError(409, "Tu identidad ya est\xE1 aprobada. Para cambiar una foto escribe a soporte.");
+    for (const [kind, rel] of entries) {
+      const [old] = await conn.query("SELECT file_path FROM identity_documents WHERE user_id = ? AND kind = ?", [userId, kind]);
+      if (old[0]) replaced.push(String(old[0].file_path));
+      await conn.execute(
+        `INSERT INTO identity_documents (user_id, kind, file_path) VALUES (?, ?, ?)
+         ON DUPLICATE KEY UPDATE file_path = VALUES(file_path), uploaded_at = NOW(3)`,
+        [userId, kind, rel]
+      );
+    }
+    await refreshStatus(conn, userId);
+  });
+  replaced.forEach(safeUnlink);
+  return getIdentity(userId);
+};
+var resolveIdentityPhoto = async (userId, kind) => {
+  if (!/^[a-zA-Z0-9_-]+$/.test(userId)) throw new HttpError(400, "Id inv\xE1lido.");
+  if (!ALL_DOC_KINDS.includes(kind)) throw new HttpError(400, "Documento inv\xE1lido.");
+  const [rows] = await getPool().query("SELECT file_path FROM identity_documents WHERE user_id = ? AND kind = ?", [userId, kind]);
+  if (!rows[0]) throw new HttpError(404, "Esa foto no existe.");
+  const full = import_path.default.join(IDENTITY_UPLOAD_ROOT, String(rows[0].file_path));
+  if (!full.startsWith(IDENTITY_UPLOAD_ROOT) || !import_fs.default.existsSync(full)) throw new HttpError(404, "Archivo no encontrado.");
+  return full;
+};
+var assertCanOrder = async (conn, userId) => {
+  const u = await loadUser(conn, userId);
+  if (!u.dni || Number(u.phone_verified) !== 1) {
+    throw new HttpError(403, 'Antes de pedir, verifica tu DNI y tu celular. Ve a "Verificar mi identidad".');
+  }
+  if (u.identity_status === "REJECTED") {
+    throw new HttpError(403, `Tu verificaci\xF3n fue rechazada${u.identity_rejection_reason ? `: ${u.identity_rejection_reason}` : ""}. Vuelve a subir tus fotos.`);
+  }
+  if (u.identity_status !== "SUBMITTED" && u.identity_status !== "APPROVED") {
+    throw new HttpError(403, "Antes de pedir, sube tu foto de DNI y tu selfie con el DNI.");
+  }
+};
+var assertDriverIdentity = async (exec, driverId) => {
+  const u = await loadUser(exec, driverId);
+  const uploaded = await uploadedKinds(exec, driverId);
+  if (!u.dni || Number(u.phone_verified) !== 1) {
+    throw new HttpError(403, 'Primero verifica tu DNI y tu celular en "Verificar mi identidad".');
+  }
+  if (!requiredDocs("driver").every((k) => uploaded.includes(k))) {
+    throw new HttpError(403, "Primero sube tus fotos de verificaci\xF3n: DNI adelante y atr\xE1s, selfie con DNI y moto con placa.");
+  }
+  if (u.identity_status === "REJECTED") throw new HttpError(403, "Tu verificaci\xF3n de identidad fue rechazada. Vuelve a subir tus fotos.");
+};
+var banUser = async (conn, userId, reason, actorId) => {
+  const u = await loadUser(conn, userId, true);
+  await conn.execute("UPDATE users SET is_blocked = 1 WHERE id = ?", [userId]);
+  if (u.dni) {
+    await conn.execute(
+      "INSERT IGNORE INTO identity_blacklist (kind, value, reason, source_user_id, created_by) VALUES ('DNI', ?, ?, ?, ?)",
+      [u.dni, reason.slice(0, 255), userId, actorId]
+    );
+  }
+  if (u.phone) {
+    await conn.execute(
+      "INSERT IGNORE INTO identity_blacklist (kind, value, reason, source_user_id, created_by) VALUES ('PHONE', ?, ?, ?, ?)",
+      [u.phone, reason.slice(0, 255), userId, actorId]
+    );
+  }
+  await conn.execute("UPDATE refresh_tokens SET revoked_at = NOW(3) WHERE user_id = ? AND revoked_at IS NULL", [userId]);
+  await conn.execute(
+    `INSERT INTO audit_logs (actor_id, actor_role, action, target_type, target_id, details) VALUES (?, ?, 'USER_BANNED', 'user', ?, ?)`,
+    [actorId ?? "SYSTEM", actorId ? "ADMIN" : "SYSTEM", userId, JSON.stringify({ reason })]
+  );
+};
+var listIdentityForAdmin = async (status) => {
+  const st = typeof status === "string" && ["INCOMPLETE", "SUBMITTED", "APPROVED", "REJECTED"].includes(status) ? status : "SUBMITTED";
+  const [rows] = await getPool().query(
+    `SELECT u.id, u.full_name, u.role, u.dni, u.phone, u.phone_verified, u.identity_status, u.identity_submitted_at,
+            GROUP_CONCAT(d.kind) AS kinds
+     FROM users u LEFT JOIN identity_documents d ON d.user_id = u.id
+     WHERE u.identity_status = ? AND u.is_admin = 0
+     GROUP BY u.id ORDER BY u.identity_submitted_at ASC LIMIT 200`,
+    [st]
+  );
+  return rows.map((r) => ({
+    userId: String(r.id),
+    fullName: String(r.full_name),
+    role: String(r.role),
+    dni: r.dni ?? null,
+    phone: r.phone ?? null,
+    phoneVerified: Number(r.phone_verified) === 1,
+    status: r.identity_status,
+    uploadedDocs: r.kinds ? String(r.kinds).split(",") : [],
+    submittedAt: r.identity_submitted_at ? new Date(r.identity_submitted_at).toISOString() : null
+  }));
+};
+var reviewIdentity = async (userId, adminId, approve, reason) => {
+  const ok = approve === true;
+  const why = typeof reason === "string" ? reason.trim().slice(0, 255) : "";
+  if (!ok && why.length < 5) throw new HttpError(400, "Escribe el motivo del rechazo (se le mostrar\xE1 al usuario).");
+  await withTransaction(async (conn) => {
+    const u = await loadUser(conn, userId, true);
+    if (u.identity_status !== "SUBMITTED" && u.identity_status !== "APPROVED") {
+      throw new HttpError(409, "Esta cuenta todav\xEDa no envi\xF3 su verificaci\xF3n completa.");
+    }
+    await conn.execute(
+      `UPDATE users SET identity_status = ?, identity_rejection_reason = ?, identity_reviewed_by = ?, identity_reviewed_at = NOW(3) WHERE id = ?`,
+      [ok ? "APPROVED" : "REJECTED", ok ? null : why, adminId, userId]
+    );
+    await conn.execute(
+      `INSERT INTO audit_logs (actor_id, actor_role, action, target_type, target_id, details) VALUES (?, 'ADMIN', ?, 'user', ?, ?)`,
+      [adminId, ok ? "IDENTITY_APPROVED" : "IDENTITY_REJECTED", userId, JSON.stringify(ok ? {} : { reason: why })]
+    );
+  });
+};
+
 // server/services/auth.service.ts
 var AuthError = class extends Error {
   constructor(statusCode, message) {
@@ -284,17 +644,17 @@ var jwtSecret = () => {
   let s = process.env.JWT_SECRET;
   const file = process.env.JWT_SECRET_FILE;
   if (!s && file) {
-    if (!import_fs.default.existsSync(file)) {
-      import_fs.default.mkdirSync(import_path.default.dirname(file), { recursive: true, mode: 448 });
-      import_fs.default.writeFileSync(file, import_crypto2.default.randomBytes(64).toString("base64url"), { mode: 384, flag: "wx" });
+    if (!import_fs2.default.existsSync(file)) {
+      import_fs2.default.mkdirSync(import_path2.default.dirname(file), { recursive: true, mode: 448 });
+      import_fs2.default.writeFileSync(file, import_crypto3.default.randomBytes(64).toString("base64url"), { mode: 384, flag: "wx" });
     }
-    s = import_fs.default.readFileSync(file, "utf8").trim();
+    s = import_fs2.default.readFileSync(file, "utf8").trim();
   }
   if (!s || s.length < 32) throw new Error("Falta JWT_SECRET (o JWT_SECRET_FILE) de al menos 32 caracteres.");
   cachedSecret = s;
   return s;
 };
-var sha256 = (v) => import_crypto2.default.createHash("sha256").update(v).digest("hex");
+var sha256 = (v) => import_crypto3.default.createHash("sha256").update(v).digest("hex");
 var hashOtp = (email, purpose, code) => sha256(`${jwtSecret()}|${email}|${purpose}|${code}`);
 var EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 var normalizeEmail = (raw) => {
@@ -334,9 +694,12 @@ var toPublic = (u) => ({
   role: u.role,
   isAdmin: u.is_admin === 1,
   kycStatus: u.kyc_status,
-  emergencyContactPhone: u.emergency_contact_phone ?? null
+  emergencyContactPhone: u.emergency_contact_phone ?? null,
+  phoneVerified: Number(u.phone_verified) === 1,
+  identityStatus: String(u.identity_status || "INCOMPLETE"),
+  hasDni: Boolean(u.dni)
 });
-var USER_FIELDS = "id, full_name, email, phone, password_hash, role, is_admin, is_blocked, email_verified, kyc_status, emergency_contact_phone";
+var USER_FIELDS = "id, full_name, email, phone, password_hash, role, is_admin, is_blocked, email_verified, kyc_status, emergency_contact_phone, phone_verified, identity_status, dni";
 var issueOtp = async (email, purpose) => {
   const pool2 = getPool();
   const [rows] = await pool2.query(
@@ -351,7 +714,7 @@ var issueOtp = async (email, purpose) => {
   if (last15 >= OTP_MAX_PER_15MIN || lastDay >= OTP_MAX_PER_DAY) {
     throw new AuthError(429, "Pediste muchos c\xF3digos. Espera unos minutos e int\xE9ntalo de nuevo.");
   }
-  const code = import_crypto2.default.randomInt(0, 1e6).toString().padStart(6, "0");
+  const code = import_crypto3.default.randomInt(0, 1e6).toString().padStart(6, "0");
   await pool2.execute(
     `INSERT INTO otp_codes (phone, purpose, code_hash, expires_at)
      VALUES (?, ?, ?, NOW(3) + INTERVAL ${OTP_TTL_MIN} MINUTE)`,
@@ -372,7 +735,7 @@ var consumeOtp = async (conn, email, purpose, code) => {
   if (Number(otp.attempts) >= OTP_MAX_ATTEMPTS) throw new AuthError(429, "Demasiados intentos. Pide un c\xF3digo nuevo.");
   const expected = Buffer.from(String(otp.code_hash), "hex");
   const given = Buffer.from(hashOtp(email, purpose, code), "hex");
-  if (!import_crypto2.default.timingSafeEqual(expected, given)) {
+  if (!import_crypto3.default.timingSafeEqual(expected, given)) {
     await conn.execute("UPDATE otp_codes SET attempts = attempts + 1 WHERE id = ?", [otp.id]);
     throw new AuthError(400, "C\xF3digo incorrecto.");
   }
@@ -381,7 +744,7 @@ var consumeOtp = async (conn, email, purpose, code) => {
 var createSession = async (conn, user, deviceInfo) => {
   const claims = { sub: user.id, role: user.role, adm: user.is_admin === 1 };
   const accessToken = import_jsonwebtoken.default.sign(claims, jwtSecret(), { expiresIn: ACCESS_TTL, issuer: "zenith" });
-  const refreshToken = import_crypto2.default.randomBytes(48).toString("base64url");
+  const refreshToken = import_crypto3.default.randomBytes(48).toString("base64url");
   const exec = conn ?? getPool();
   await exec.execute(
     `INSERT INTO refresh_tokens (user_id, token_hash, device_info, expires_at)
@@ -399,35 +762,45 @@ var verifyAccessToken = (token) => {
     throw new AuthError(401, "Sesi\xF3n vencida. Vuelve a entrar.");
   }
 };
-var findByEmail = async (exec, email, lock = false) => {
+var findByEmail = async (exec, email, lock2 = false) => {
   const [rows] = await exec.query(
-    `SELECT ${USER_FIELDS} FROM users WHERE email = ? LIMIT 1${lock ? " FOR UPDATE" : ""}`,
+    `SELECT ${USER_FIELDS} FROM users WHERE email = ? LIMIT 1${lock2 ? " FOR UPDATE" : ""}`,
     [email]
   );
   return rows[0];
 };
-var startRegistration = async (rawEmail) => {
-  const email = normalizeEmail(rawEmail);
-  const existing = await findByEmail(getPool(), email);
-  if (existing) throw new AuthError(409, "Este correo ya tiene cuenta. Entra con tu clave.");
-  await issueOtp(email, "VERIFY_EMAIL");
+var findByPhone = async (exec, phone, lock2 = false) => {
+  const [rows] = await exec.query(
+    `SELECT ${USER_FIELDS} FROM users WHERE phone = ? LIMIT 1${lock2 ? " FOR UPDATE" : ""}`,
+    [phone]
+  );
+  return rows[0];
 };
-var completeRegistration = async (input) => {
-  const email = normalizeEmail(input.email);
-  const password = validatePassword(input.password);
+var startPhoneRegistration = async (rawPhone) => {
+  const phone = normalizePhone(rawPhone);
+  await assertPhoneAvailable(getPool(), phone);
+  await sendWhatsappCode(phone, "REGISTER");
+};
+var completePhoneRegistration = async (input) => {
+  const dni = normalizeDni(input.dni);
+  const phone = normalizePhone(input.phone);
   const fullName = validateName(input.fullName);
+  const password = validatePassword(input.password);
   const role = validateRole(input.role);
-  const phone = input.phone ? normalizePhone(input.phone) : null;
+  const email = typeof input.email === "string" && input.email.trim() ? normalizeEmail(input.email) : null;
   const passwordHash = await import_bcryptjs.default.hash(password, 10);
   return withTransaction(async (conn) => {
-    await consumeOtp(conn, email, "VERIFY_EMAIL", input.code);
-    if (await findByEmail(conn, email, true)) throw new AuthError(409, "Este correo ya tiene cuenta.");
-    const id = import_crypto2.default.randomUUID();
+    await assertDniAvailable(conn, dni);
+    await assertPhoneAvailable(conn, phone);
+    if (email && await findByEmail(conn, email, true)) throw new AuthError(409, "Este correo ya tiene cuenta.");
+    await consumeWhatsappCode(conn, phone, "REGISTER", input.code);
+    const id = import_crypto3.default.randomUUID();
     const roleLabel = role === "driver" ? "MOTORIZADO" : "CLIENTE";
     await conn.execute(
-      `INSERT INTO users (id, full_name, email, phone, password_hash, role, roles_enabled, active_role, email_verified)
-       VALUES (?, ?, ?, ?, ?, ?, JSON_ARRAY(?), ?, 1)`,
-      [id, fullName, email, phone, passwordHash, role, roleLabel, roleLabel]
+      `INSERT INTO users (id, full_name, email, phone, dni, password_hash, role, roles_enabled, active_role,
+                          email_verified, phone_verified, phone_verified_at, identity_status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, JSON_ARRAY(?), ?, 0, 1, NOW(3), 'INCOMPLETE')`,
+      [id, fullName, email, phone, dni, passwordHash, role, roleLabel, roleLabel]
     );
     if (role === "driver") {
       await conn.execute("INSERT INTO driver_profiles (user_id) VALUES (?)", [id]);
@@ -437,17 +810,49 @@ var completeRegistration = async (input) => {
       `INSERT INTO audit_logs (actor_id, actor_role, action, target_type, target_id) VALUES (?, ?, 'USER_REGISTERED', 'user', ?)`,
       [id, role, id]
     );
-    const user = await findByEmail(conn, email);
+    const user = await findByPhone(conn, phone);
     if (!user) throw new AuthError(500, "No se pudo crear la cuenta.");
     return createSession(conn, user, input.deviceInfo);
   });
 };
+var startPhonePasswordReset = async (rawPhone) => {
+  const phone = normalizePhone(rawPhone);
+  const user = await findByPhone(getPool(), phone);
+  if (!user || user.is_blocked === 1 || Number(user.phone_verified) !== 1) return;
+  await sendWhatsappCode(phone, "RESET_PASSWORD");
+};
+var completePhonePasswordReset = async (input) => {
+  const phone = normalizePhone(input.phone);
+  const password = validatePassword(input.newPassword);
+  const passwordHash = await import_bcryptjs.default.hash(password, 10);
+  return withTransaction(async (conn) => {
+    const user = await findByPhone(conn, phone, true);
+    if (!user || user.is_blocked === 1 || Number(user.phone_verified) !== 1) throw new AuthError(400, "C\xF3digo incorrecto.");
+    await consumeWhatsappCode(conn, phone, "RESET_PASSWORD", input.code);
+    await conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", [passwordHash, user.id]);
+    await conn.execute("UPDATE refresh_tokens SET revoked_at = NOW(3) WHERE user_id = ? AND revoked_at IS NULL", [user.id]);
+    await conn.execute(
+      `INSERT INTO audit_logs (actor_id, actor_role, action, target_type, target_id) VALUES (?, ?, 'PASSWORD_RESET', 'user', ?)`,
+      [user.id, user.role, user.id]
+    );
+    return createSession(conn, user, input.deviceInfo);
+  });
+};
+var startRegistration = async (rawEmail) => {
+  void rawEmail;
+  throw new AuthError(410, "Ahora te registras con tu DNI y tu celular. Actualiza la app.");
+};
+var completeRegistration = async (input) => {
+  void input;
+  throw new AuthError(410, "Ahora te registras con tu DNI y tu celular. Actualiza la app.");
+};
 var login = async (input) => {
-  const email = normalizeEmail(input.email);
+  const raw = typeof input.identifier === "string" ? input.identifier.trim() : "";
+  if (!raw) throw new AuthError(400, "Escribe tu celular.");
   if (typeof input.password !== "string") throw new AuthError(400, "Escribe tu clave.");
-  const user = await findByEmail(getPool(), email);
+  const user = raw.includes("@") ? await findByEmail(getPool(), normalizeEmail(raw)) : await findByPhone(getPool(), normalizePhone(raw));
   const ok = user?.password_hash ? await import_bcryptjs.default.compare(input.password, user.password_hash) : false;
-  if (!user || !ok) throw new AuthError(401, "Correo o clave incorrectos.");
+  if (!user || !ok) throw new AuthError(401, "Celular o clave incorrectos.");
   if (user.is_blocked === 1) throw new AuthError(403, "Tu cuenta est\xE1 bloqueada. Escribe a soporte.");
   return createSession(null, user, input.deviceInfo);
 };
@@ -574,10 +979,82 @@ var requireAppRole = (roles) => (req, res, next) => {
 };
 
 // server/services/ride.service.ts
-var import_crypto5 = __toESM(require("crypto"), 1);
+var import_crypto7 = __toESM(require("crypto"), 1);
+
+// server/services/cancellation-policy.service.ts
+var import_crypto4 = __toESM(require("crypto"), 1);
+
+// server/services/settings.service.ts
+var TTL_MS = 6e4;
+var cache = null;
+var load = async () => {
+  if (cache && Date.now() - cache.at < TTL_MS) return cache.values;
+  const [rows] = await getPool().query("SELECT setting_key, setting_value FROM app_settings");
+  const values = /* @__PURE__ */ new Map();
+  for (const r of rows) values.set(String(r.setting_key), String(r.setting_value).replace(/^"|"$/g, ""));
+  cache = { at: Date.now(), values };
+  return values;
+};
+var getNumberSetting = async (key, fallback) => {
+  const v = (await load()).get(key);
+  const n = v === void 0 ? NaN : Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+var clearSettingsCache = () => {
+  cache = null;
+};
+
+// server/services/cancellation-policy.service.ts
+var recordCancellation = async (conn, input) => {
+  await conn.execute(
+    `INSERT INTO cancellation_events (id, ride_id, user_id, actor_role, status_before, reason, fee) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [import_crypto4.default.randomUUID(), input.rideId, input.userId, input.actor, input.statusBefore.slice(0, 30), input.reason ? input.reason.slice(0, 255) : null, input.fee]
+  );
+};
+var countSince = async (conn, userId, actor, sinceSql) => {
+  const [rows] = await conn.query(
+    `SELECT COUNT(*) AS n FROM cancellation_events WHERE user_id = ? AND actor_role = ? AND created_at >= ${sinceSql}`,
+    [userId, actor]
+  );
+  return Number(rows[0]?.n || 0);
+};
+var applyClientCancelPolicy = async (conn, passengerId) => {
+  const alertAt = await getNumberSetting("client_cancel_alert_per_day", 2);
+  const blockAt = await getNumberSetting("client_cancel_block_per_day", 3);
+  const banAt = await getNumberSetting("client_cancel_ban_per_week", 5);
+  const today = await countSince(conn, passengerId, "SOLICITANTE", "CURDATE()");
+  const week = await countSince(conn, passengerId, "SOLICITANTE", "NOW(3) - INTERVAL 7 DAY");
+  const reputation = today >= blockAt ? "TIRANO" : today >= alertAt ? "REGULAR" : "BUENO";
+  await conn.execute(
+    "UPDATE users SET cancel_count_today = ?, last_cancel_date = CURDATE(), passenger_reputation = ? WHERE id = ?",
+    [today, reputation, passengerId]
+  );
+  if (week >= banAt) {
+    await banUser(conn, passengerId, `${week} cancelaciones en 7 d\xEDas`, null);
+    return `Cancelaste ${week} pedidos esta semana. Tu cuenta fue bloqueada de forma definitiva.`;
+  }
+  if (today >= blockAt) {
+    await conn.execute("UPDATE users SET blocked_until = NOW(3) + INTERVAL 24 HOUR WHERE id = ?", [passengerId]);
+    return `Cancelaste ${today} pedidos hoy. Tu cuenta queda bloqueada 24 horas.`;
+  }
+  if (today >= alertAt) {
+    return `Has cancelado ${today} pedidos hoy. Si cancelas uno m\xE1s, bloqueo 24h.`;
+  }
+  return null;
+};
+var applyDriverCancelPolicy = async (conn, driverId) => {
+  const alertAt = await getNumberSetting("driver_cancel_alert_per_day", 2);
+  const today = await countSince(conn, driverId, "MOTORIZADO", "CURDATE()");
+  if (today < alertAt) return null;
+  await conn.execute(
+    `INSERT INTO audit_logs (actor_id, actor_role, action, target_type, target_id, details) VALUES ('SYSTEM', 'SYSTEM', 'DRIVER_CANCEL_ALERT', 'user', ?, ?)`,
+    [driverId, JSON.stringify({ cancellationsToday: today })]
+  );
+  return `Llevas ${today} pedidos aceptados cancelados hoy. Soporte revisar\xE1 tu cuenta si sigues cancelando.`;
+};
 
 // server/services/pricing.service.ts
-var import_crypto3 = __toESM(require("crypto"), 1);
+var import_crypto5 = __toESM(require("crypto"), 1);
 
 // server/services/routes.service.ts
 var GoogleRoutesProvider = class {
@@ -1015,26 +1492,6 @@ function resolveGeoMarketZone(lat, lng, address) {
   };
 }
 
-// server/services/settings.service.ts
-var TTL_MS = 6e4;
-var cache = null;
-var load = async () => {
-  if (cache && Date.now() - cache.at < TTL_MS) return cache.values;
-  const [rows] = await getPool().query("SELECT setting_key, setting_value FROM app_settings");
-  const values = /* @__PURE__ */ new Map();
-  for (const r of rows) values.set(String(r.setting_key), String(r.setting_value).replace(/^"|"$/g, ""));
-  cache = { at: Date.now(), values };
-  return values;
-};
-var getNumberSetting = async (key, fallback) => {
-  const v = (await load()).get(key);
-  const n = v === void 0 ? NaN : Number(v);
-  return Number.isFinite(n) ? n : fallback;
-};
-var clearSettingsCache = () => {
-  cache = null;
-};
-
 // server/services/pricing.service.ts
 function getGeodesicDistance(lat1, lon1, lat2, lon2) {
   const R = 6371;
@@ -1150,7 +1607,7 @@ function generateQuoteSignature(payload) {
     currency,
     payload.expiresAt
   ].join("|");
-  return import_crypto3.default.createHmac("sha256", secret).update(canonicalData).digest("hex");
+  return import_crypto5.default.createHmac("sha256", secret).update(canonicalData).digest("hex");
 }
 function verifyQuoteSignature(quote) {
   const now = /* @__PURE__ */ new Date();
@@ -1174,7 +1631,7 @@ function verifyQuoteSignature(quote) {
     });
     const sealBuffer = Buffer.from(quote.pricingSeal || "", "hex");
     const expectedBuffer = Buffer.from(expectedSig, "hex");
-    if (sealBuffer.length !== expectedBuffer.length || !import_crypto3.default.timingSafeEqual(sealBuffer, expectedBuffer)) {
+    if (sealBuffer.length !== expectedBuffer.length || !import_crypto5.default.timingSafeEqual(sealBuffer, expectedBuffer)) {
       return { valid: false, reason: "Firma criptogr\xE1fica inv\xE1lida o datos manipulados" };
     }
     return { valid: true };
@@ -1199,7 +1656,7 @@ async function calculateServerQuote(params) {
   const dynamicEval = calculateDynamicMultiplier(pendingOrders, availableDrivers);
   const rawTotal = normalFare * dynamicEval.multiplier;
   const totalFare = Number(rawTotal.toFixed(2));
-  const quoteId = `quote_${Date.now()}_${import_crypto3.default.randomBytes(4).toString("hex")}`;
+  const quoteId = `quote_${Date.now()}_${import_crypto5.default.randomBytes(4).toString("hex")}`;
   const expiresAt = new Date(Date.now() + 10 * 60 * 1e3).toISOString();
   const pricingSeal = generateQuoteSignature({
     quoteId,
@@ -1617,7 +2074,7 @@ var WalletService = class _WalletService {
 };
 
 // server/services/driver-rewards.service.ts
-var import_crypto4 = __toESM(require("crypto"), 1);
+var import_crypto6 = __toESM(require("crypto"), 1);
 var REWARD_LADDER = [
   { level: 1, threshold: 200, name: "Bandana Z\xC9NITH" },
   { level: 2, threshold: 400, name: "Guantes de reparto" },
@@ -1626,7 +2083,7 @@ var REWARD_LADDER = [
   { level: 5, threshold: 1500, name: "Mantenimiento completo gratis (S/ 40): cambio de aceite + revisi\xF3n + ajuste" },
   { level: 6, threshold: 2500, name: "Kit completo: casco o mochila Z\xC9NITH" }
 ];
-var newId = (prefix) => `${prefix}_${Date.now().toString(36)}_${import_crypto4.default.randomBytes(4).toString("hex")}`;
+var newId = (prefix) => `${prefix}_${Date.now().toString(36)}_${import_crypto6.default.randomBytes(4).toString("hex")}`;
 var toIso2 = (v) => v instanceof Date ? v.toISOString() : v ? String(v) : null;
 var toRedemptionView = (r) => ({
   id: String(r.id),
@@ -1895,8 +2352,8 @@ var otpSecret = () => {
   if (!s && process.env.NODE_ENV === "production") throw new Error("OTP_SECRET no configurado.");
   return s || "ZENITH_DEV_OTP_SECRET";
 };
-var hashOtp2 = (rideId, code) => import_crypto5.default.createHmac("sha256", otpSecret()).update(`${rideId}:${code}`).digest("hex");
-var hashDeliveryOtp = (rideId, code) => import_crypto5.default.createHmac("sha256", otpSecret()).update(`${rideId}:DELIVERY:${code}`).digest("hex");
+var hashOtp2 = (rideId, code) => import_crypto7.default.createHmac("sha256", otpSecret()).update(`${rideId}:${code}`).digest("hex");
+var hashDeliveryOtp = (rideId, code) => import_crypto7.default.createHmac("sha256", otpSecret()).update(`${rideId}:DELIVERY:${code}`).digest("hex");
 var TERMINAL_STATUSES = ["COMPLETED", "CANCELLED", "EXPIRED", "ENDED_EARLY"];
 var HISTORY_PAGE_SIZE_MAX = 50;
 var toNum = (v) => Number(v);
@@ -1922,7 +2379,8 @@ var toRideView = (r) => {
     passengerName: r.passenger_name ?? null,
     driverId: r.driver_id ?? null,
     driverName: r.driver_name ?? null,
-    driverPhone: r.driver_phone ?? null,
+    driverPhone: null,
+    driverPlate: r.driver_plate ?? null,
     origin: { address: String(r.origin_address), lat: toNum(r.origin_lat), lng: toNum(r.origin_lng) },
     destination: { address: String(r.destination_address), lat: toNum(r.destination_lat), lng: toNum(r.destination_lng) },
     driverLocation: r.driver_lat !== null && r.driver_lat !== void 0 ? { lat: toNum(r.driver_lat), lng: toNum(r.driver_lng) } : null,
@@ -1983,7 +2441,7 @@ var RideService = class _RideService {
     }
     const paymentMethod = ["cash", "yape", "plin"].includes(String(input.paymentMethod)) ? String(input.paymentMethod) : "cash";
     const idemKey = (cleanText(input.idempotencyKey, 120) || quote.quoteId).slice(0, 120);
-    const payloadHash = import_crypto5.default.createHash("sha256").update(JSON.stringify({ p: input.passengerId, q: quote.quoteId, f: quote.totalFare.toFixed(2) })).digest("hex");
+    const payloadHash = import_crypto7.default.createHash("sha256").update(JSON.stringify({ p: input.passengerId, q: quote.quoteId, f: quote.totalFare.toFixed(2) })).digest("hex");
     const orderType = input.orderType === "FOOD" ? "FOOD" : input.orderType === "TAXI" ? "TAXI" : "DELIVERY";
     const delivery = orderType === "DELIVERY" && input.delivery ? {
       description: cleanText(input.delivery.description, 300),
@@ -2023,6 +2481,7 @@ var RideService = class _RideService {
       if (user.blocked_until && new Date(user.blocked_until).getTime() > Date.now()) {
         throw new HttpError(403, "Tu cuenta est\xE1 bloqueada temporalmente por cancelaciones repetidas. Intenta m\xE1s tarde o contacta a soporte.");
       }
+      await assertCanOrder(conn, input.passengerId);
       if (Number(user.pending_debt) > 0) {
         throw new HttpError(403, `Tienes una deuda pendiente de S/ ${Number(user.pending_debt).toFixed(2)} por un pedido anterior no pagado. Contacta a soporte para resolverla.`);
       }
@@ -2037,10 +2496,10 @@ var RideService = class _RideService {
         entrepreneurQrPath = String(qrRows[0].qr_path);
         entrepreneurQrProvider = String(qrRows[0].provider);
       }
-      const rideId = import_crypto5.default.randomUUID();
-      const otpCode = import_crypto5.default.randomInt(1e3, 1e4).toString();
-      let deliveryOtpCode = import_crypto5.default.randomInt(1e3, 1e4).toString();
-      while (deliveryOtpCode === otpCode) deliveryOtpCode = import_crypto5.default.randomInt(1e3, 1e4).toString();
+      const rideId = import_crypto7.default.randomUUID();
+      const otpCode = import_crypto7.default.randomInt(1e3, 1e4).toString();
+      let deliveryOtpCode = import_crypto7.default.randomInt(1e3, 1e4).toString();
+      while (deliveryOtpCode === otpCode) deliveryOtpCode = import_crypto7.default.randomInt(1e3, 1e4).toString();
       const city = quote.marketZone?.city || resolveCityFromCoordinates(quote.origin.lat, quote.origin.lng, quote.origin.address).city;
       await conn.execute(
         `INSERT INTO rides (
@@ -2173,7 +2632,8 @@ var RideService = class _RideService {
       if (a.status !== "OFFERED" || !Number(a.alive)) throw new HttpError(409, "La oferta ya venci\xF3.");
       if (ride.status !== "SEARCHING_DRIVER") throw new HttpError(409, "El pedido ya no est\xE1 disponible.");
       const [drv] = await conn.query(
-        `SELECT d.status, u.full_name, u.phone, d.lat, d.lng FROM drivers_online d JOIN users u ON u.id = d.driver_id
+        `SELECT d.status, u.full_name, u.phone, d.lat, d.lng, p.vehicle_plate FROM drivers_online d JOIN users u ON u.id = d.driver_id
+         LEFT JOIN driver_profiles p ON p.user_id = d.driver_id
          WHERE d.driver_id = ? FOR UPDATE`,
         [driverId]
       );
@@ -2182,9 +2642,9 @@ var RideService = class _RideService {
       await conn.execute(`UPDATE assignments SET status = 'ACCEPTED', responded_at = NOW(3) WHERE id = ?`, [assignmentId]);
       await conn.execute(
         `UPDATE rides SET status = 'DRIVER_ASSIGNED', solicitude_status = 'ASSIGNED', transit_status = 'TO_PICKUP',
-           driver_id = ?, driver_name = ?, driver_phone = ?, driver_lat = ?, driver_lng = ?, accepted_at = NOW(3)
+           driver_id = ?, driver_name = ?, driver_phone = ?, driver_plate = ?, driver_lat = ?, driver_lng = ?, accepted_at = NOW(3)
          WHERE id = ?`,
-        [driverId, d.full_name, d.phone, d.lat, d.lng, ride.id]
+        [driverId, d.full_name, d.phone, d.vehicle_plate ?? null, d.lat, d.lng, ride.id]
       );
       await conn.execute(`UPDATE drivers_online SET status = 'BUSY', current_ride_id = ? WHERE driver_id = ?`, [ride.id, driverId]);
       await conn.execute(
@@ -2247,7 +2707,7 @@ var RideService = class _RideService {
       if (Number(ride.otp_attempts) >= OTP_MAX_ATTEMPTS2) throw new HttpError(429, "C\xF3digo bloqueado por intentos. Contacta a soporte.");
       if (Number(ride.otp_expired)) throw new HttpError(400, "El c\xF3digo venci\xF3. Contacta a soporte.");
       const given = typeof code === "string" ? code.trim() : "";
-      const ok = /^\d{4}$/.test(given) && import_crypto5.default.timingSafeEqual(Buffer.from(hashOtp2(rideId, given), "hex"), Buffer.from(String(ride.otp_hash), "hex"));
+      const ok = /^\d{4}$/.test(given) && import_crypto7.default.timingSafeEqual(Buffer.from(hashOtp2(rideId, given), "hex"), Buffer.from(String(ride.otp_hash), "hex"));
       if (!ok) {
         await conn.execute("UPDATE rides SET otp_attempts = otp_attempts + 1 WHERE id = ?", [rideId]);
         await event(conn, rideId, "MOTORIZADO", driverId, "OTP_CHECK", "WRONG");
@@ -2285,7 +2745,7 @@ var RideService = class _RideService {
       }
       assertWithinGeofence(ride, { lat: Number(ride.destination_lat), lng: Number(ride.destination_lng) }, "el destino");
       const given = typeof code === "string" ? code.trim() : "";
-      const ok = /^\d{4}$/.test(given) && import_crypto5.default.timingSafeEqual(Buffer.from(hashDeliveryOtp(rideId, given), "hex"), Buffer.from(String(ride.delivery_otp_hash), "hex"));
+      const ok = /^\d{4}$/.test(given) && import_crypto7.default.timingSafeEqual(Buffer.from(hashDeliveryOtp(rideId, given), "hex"), Buffer.from(String(ride.delivery_otp_hash), "hex"));
       if (!ok) {
         await conn.execute("UPDATE rides SET delivery_otp_attempts = delivery_otp_attempts + 1 WHERE id = ?", [rideId]);
         await event(conn, rideId, "MOTORIZADO", driverId, "DELIVERY_OTP_CHECK", "WRONG");
@@ -2363,32 +2823,13 @@ var RideService = class _RideService {
     }
     return { fee: 0, reason: "GRACE" };
   }
-  /**
-   * Suma una cancelación con costo al contador diario del cliente, y escala su
-   * reputación/bloqueo (migración 027). Solo se llama cuando la cancelación SÍ tuvo costo
-   * (nunca por las de gracia): esas no cuentan como falta.
-   */
-  static async applyPassengerFault(conn, passengerId) {
-    const [rows] = await conn.query(
-      "SELECT cancel_count_today, last_cancel_date FROM users WHERE id = ? FOR UPDATE",
-      [passengerId]
-    );
-    const row = rows[0];
-    const today = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
-    const lastDate = row?.last_cancel_date ? new Date(row.last_cancel_date).toISOString().slice(0, 10) : null;
-    const newCount = lastDate === today ? Number(row.cancel_count_today) + 1 : 1;
-    const reputation = newCount >= 3 ? "TIRANO" : newCount === 2 ? "REGULAR" : "BUENO";
-    const blockedUntil = newCount >= 3 ? new Date(Date.now() + 24 * 36e5) : null;
-    await conn.execute(
-      `UPDATE users SET cancel_count_today = ?, last_cancel_date = CURDATE(), passenger_reputation = ?, blocked_until = ? WHERE id = ?`,
-      [newCount, reputation, blockedUntil, passengerId]
-    );
-  }
   /** Cancelar: el cliente o el motorizado asignado, antes de que termine. */
   static async cancelRide(rideId, userId, reason) {
     const offerClosed = [];
+    let cancelWarning = null;
     const view = await withTransaction(async (conn) => {
       offerClosed.length = 0;
+      cancelWarning = null;
       const ride = await lockRide(conn, rideId);
       const isPassenger = ride.passenger_id === userId;
       const isDriver = ride.driver_id === userId;
@@ -2423,16 +2864,24 @@ var RideService = class _RideService {
         );
         await conn.execute(
           `INSERT INTO client_cancellation_log (id, passenger_id, ride_id, fee, reason) VALUES (?, ?, ?, ?, ?)`,
-          [import_crypto5.default.randomUUID(), userId, rideId, fee, feeReason]
+          [import_crypto7.default.randomUUID(), userId, rideId, fee, feeReason]
         );
-        await _RideService.applyPassengerFault(conn, userId);
       }
+      await recordCancellation(conn, {
+        rideId,
+        userId,
+        actor: isPassenger ? "SOLICITANTE" : "MOTORIZADO",
+        statusBefore: String(ride.status),
+        reason: cleanText(reason, 255) ?? null,
+        fee
+      });
+      cancelWarning = isPassenger ? await applyClientCancelPolicy(conn, userId) : await applyDriverCancelPolicy(conn, userId);
       await event(conn, rideId, isPassenger ? "SOLICITANTE" : "MOTORIZADO", userId, "RIDE_CANCELLED");
       const [rows] = await conn.query("SELECT * FROM rides WHERE id = ?", [rideId]);
       return toRideView(rows[0]);
     });
     notify([...rideNotices(view), ...offerClosed]);
-    return view;
+    return { ...view, cancelWarning };
   }
   /**
    * El motorizado marca que, tras esperar lo suficiente en el punto de recojo, el cliente
@@ -2473,9 +2922,17 @@ var RideService = class _RideService {
       );
       await conn.execute(
         `INSERT INTO client_cancellation_log (id, passenger_id, ride_id, fee, reason) VALUES (?, ?, ?, ?, 'NO_SHOW')`,
-        [import_crypto5.default.randomUUID(), ride.passenger_id, rideId, fee]
+        [import_crypto7.default.randomUUID(), ride.passenger_id, rideId, fee]
       );
-      await _RideService.applyPassengerFault(conn, String(ride.passenger_id));
+      await recordCancellation(conn, {
+        rideId,
+        userId: String(ride.passenger_id),
+        actor: "SOLICITANTE",
+        statusBefore: String(ride.status),
+        reason: "Cliente no sali\xF3 (marcado por el motorizado)",
+        fee
+      });
+      await applyClientCancelPolicy(conn, String(ride.passenger_id));
       await event(conn, rideId, "MOTORIZADO", driverId, "RIDE_CANCELLED", "NO_SHOW");
       const [rows] = await conn.query("SELECT * FROM rides WHERE id = ?", [rideId]);
       return toRideView(rows[0]);
@@ -2613,7 +3070,7 @@ var RideService = class _RideService {
       const driverId = String(ride.driver_id);
       await conn.execute(
         `INSERT INTO driver_pressured_cancel_reports (id, driver_id, ride_id, reported_by) VALUES (?, ?, ?, ?)`,
-        [import_crypto5.default.randomUUID(), driverId, rideId, passengerId]
+        [import_crypto7.default.randomUUID(), driverId, rideId, passengerId]
       );
       await conn.execute(
         `UPDATE driver_profiles SET conduct_points = GREATEST(0, conduct_points - 20) WHERE user_id = ?`,
@@ -2660,13 +3117,13 @@ var RideService = class _RideService {
       const driverLng = ride.driver_lng === null || ride.driver_lng === void 0 ? Number(ride.origin_lng) : Number(ride.driver_lng);
       const searchSeconds = await getNumberSetting("search_timeout_seconds", 300);
       const otpMinutes = await getNumberSetting("pickup_otp_minutes", 60);
-      const newOtpCode = import_crypto5.default.randomInt(1e3, 1e4).toString();
+      const newOtpCode = import_crypto7.default.randomInt(1e3, 1e4).toString();
       await conn.execute(
         `UPDATE rides SET status = 'SEARCHING_DRIVER', solicitude_status = 'REQUESTED', transit_status = NULL,
            paused_at = NOW(3), paused_reason = 'BREAKDOWN_TRANSFER',
            origin_lat = ?, origin_lng = ?, origin_address = 'Punto de trasbordo (aver\xEDa del motorizado anterior)',
            transfer_base_km = ?, transfer_leg1_driver_id = ?, transfer_leg1_fare = ?,
-           driver_id = NULL, driver_name = NULL, driver_phone = NULL, accepted_at = NULL,
+           driver_id = NULL, driver_name = NULL, driver_phone = NULL, driver_plate = NULL, accepted_at = NULL,
            otp_code = ?, otp_hash = ?, otp_attempts = 0, otp_verified = 0,
            otp_expires_at = NOW(3) + INTERVAL ? MINUTE, search_expires_at = NOW(3) + INTERVAL ? SECOND
          WHERE id = ?`,
@@ -2752,7 +3209,7 @@ var RideService = class _RideService {
       );
       await conn.execute(
         `INSERT INTO driver_payment_refusal_reports (id, driver_id, passenger_id, ride_id, amount) VALUES (?, ?, ?, ?, ?)`,
-        [import_crypto5.default.randomUUID(), driverId, passengerId, rideId, isEntrepreneur ? 0 : proratedFare]
+        [import_crypto7.default.randomUUID(), driverId, passengerId, rideId, isEntrepreneur ? 0 : proratedFare]
       );
       if (!isEntrepreneur) {
         await conn.execute(
@@ -2814,7 +3271,7 @@ var RideService = class _RideService {
 };
 
 // server/services/tracking.service.ts
-var import_crypto6 = __toESM(require("crypto"), 1);
+var import_crypto8 = __toESM(require("crypto"), 1);
 var toIso4 = (v) => v instanceof Date ? v.toISOString() : String(v ?? "");
 var toView = (r) => ({
   id: String(r.id),
@@ -2868,7 +3325,7 @@ var TrackingService = class _TrackingService {
     if (deviation < thresholdKm) return;
     const [open] = await conn.query(`SELECT id FROM route_deviation_alerts WHERE ride_id = ? AND status = 'OPEN'`, [rideId]);
     if (open[0]) return;
-    const id = import_crypto6.default.randomUUID();
+    const id = import_crypto8.default.randomUUID();
     await conn.execute(
       `INSERT INTO route_deviation_alerts (id, ride_id, driver_id, deviation_km, lat, lng) VALUES (?, ?, ?, ?, ?, ?)`,
       [id, rideId, driverId, Number(deviation.toFixed(3)), lat, lng]
@@ -2960,6 +3417,7 @@ var DriverService = class {
       if (wantsOnline) {
         if (p.is_blocked) throw new HttpError(403, "Tu cuenta est\xE1 bloqueada.");
         if (p.status !== "APPROVED") throw new HttpError(403, "Tus documentos a\xFAn no est\xE1n aprobados.");
+        await assertDriverIdentity(conn, driverId);
         if (Number(p.suspended)) throw new HttpError(403, "Tu cuenta est\xE1 suspendida temporalmente.");
         if (await WalletService.isBlockedByDebt(conn, driverId)) {
           throw new HttpError(403, "Tienes una deuda de comisi\xF3n pendiente. Recarga por Yape para seguir conectado.");
@@ -3041,7 +3499,7 @@ var DriverService = class {
 };
 
 // server/services/cancellation.service.ts
-var import_crypto7 = __toESM(require("crypto"), 1);
+var import_crypto9 = __toESM(require("crypto"), 1);
 var toIso5 = (v) => v instanceof Date ? v.toISOString() : v ? String(v) : null;
 var toView2 = (r) => ({
   id: String(r.id),
@@ -3094,7 +3552,7 @@ var CancellationService = class {
         [rideId]
       );
       if (existing[0]) throw new HttpError(409, "Ya hay una solicitud de cancelaci\xF3n pendiente de revisi\xF3n para este pedido.");
-      const id = import_crypto7.default.randomUUID();
+      const id = import_crypto9.default.randomUUID();
       const requesterRole = isPassenger ? "SOLICITANTE" : "MOTORIZADO";
       await conn.execute(
         `INSERT INTO cancellation_requests (id, ride_id, requested_by, requester_role, reason) VALUES (?, ?, ?, ?, ?)`,
@@ -3165,7 +3623,7 @@ var CancellationService = class {
 };
 
 // server/services/chat.service.ts
-var import_crypto8 = __toESM(require("crypto"), 1);
+var import_crypto10 = __toESM(require("crypto"), 1);
 var ACTIVE_CHAT_STATUSES = ["DRIVER_ASSIGNED", "DRIVER_ARRIVING", "WAITING_FOR_OTP", "IN_PROGRESS"];
 var POST_CLOSE_GRACE_MINUTES = 30;
 var toIso6 = (v) => v instanceof Date ? v.toISOString() : String(v ?? "");
@@ -3210,7 +3668,7 @@ var ChatService = class {
     const text = cleanText3(message, 1e3);
     if (!text) throw new HttpError(400, "Escribe un mensaje.");
     const idemKey = cleanText3(idempotencyKey, 120);
-    const payloadHash = import_crypto8.default.createHash("sha256").update(`${userId}:${rideId}:${text}`).digest("hex");
+    const payloadHash = import_crypto10.default.createHash("sha256").update(`${userId}:${rideId}:${text}`).digest("hex");
     let notice = null;
     const view = await withTransaction(async (conn) => {
       if (idemKey) {
@@ -3311,7 +3769,7 @@ var ChatService = class {
 };
 
 // server/services/sos.service.ts
-var import_crypto9 = __toESM(require("crypto"), 1);
+var import_crypto11 = __toESM(require("crypto"), 1);
 
 // server/services/admin.service.ts
 var toIso7 = (v) => v instanceof Date ? v.toISOString() : v ? String(v) : null;
@@ -3759,7 +4217,7 @@ var SosService = class {
     if (!Number.isFinite(latNum) || !Number.isFinite(lngNum)) throw new HttpError(400, "Falta la ubicaci\xF3n (lat/lng).");
     const rideIdStr = typeof rideId === "string" && rideId.trim() ? rideId.trim() : null;
     const idemKey = cleanText4(idempotencyKey, 120);
-    const payloadHash = import_crypto9.default.createHash("sha256").update(`${userId}:${rideIdStr ?? ""}:${type}:${latNum}:${lngNum}`).digest("hex");
+    const payloadHash = import_crypto11.default.createHash("sha256").update(`${userId}:${rideIdStr ?? ""}:${type}:${latNum}:${lngNum}`).digest("hex");
     let isNewReport = false;
     const view = await withTransaction(async (conn) => {
       if (idemKey) {
@@ -3837,7 +4295,7 @@ var SosService = class {
 };
 
 // server/services/wait-escalation.service.ts
-var import_crypto10 = __toESM(require("crypto"), 1);
+var import_crypto12 = __toESM(require("crypto"), 1);
 var toIso9 = (v) => v instanceof Date ? v.toISOString() : v ? String(v) : null;
 var toView6 = (r) => ({
   id: String(r.id),
@@ -3878,7 +4336,7 @@ var escalateIfDue = async (rideId) => {
       [rideId]
     );
     if (existing[0]) return;
-    const id = import_crypto10.default.randomUUID();
+    const id = import_crypto12.default.randomUUID();
     try {
       await conn.execute("INSERT INTO wait_escalations (id, ride_id) VALUES (?, ?)", [id, rideId]);
     } catch (err) {
@@ -3992,8 +4450,8 @@ var WaitEscalationService = class _WaitEscalationService {
 };
 
 // server/services/entrepreneur.service.ts
-var import_path2 = __toESM(require("path"), 1);
-var UPLOAD_ROOT = import_path2.default.join(process.cwd(), "uploads", "entrepreneur-qr");
+var import_path3 = __toESM(require("path"), 1);
+var UPLOAD_ROOT = import_path3.default.join(process.cwd(), "uploads", "entrepreneur-qr");
 var toView7 = (r) => ({
   provider: r.provider,
   updatedAt: r.updated_at instanceof Date ? r.updated_at.toISOString() : String(r.updated_at)
@@ -4013,7 +4471,7 @@ var EntrepreneurService = class {
       [userId]
     );
     if (!rows[0]) throw new HttpError(404, "No has subido tu QR todav\xEDa.");
-    return import_path2.default.join(UPLOAD_ROOT, String(rows[0].qr_path));
+    return import_path3.default.join(UPLOAD_ROOT, String(rows[0].qr_path));
   }
   static async setQr(userId, provider, qrRelativePath) {
     const p = provider === "PLIN" ? "PLIN" : provider === "YAPE" ? "YAPE" : (() => {
@@ -4528,7 +4986,7 @@ var handle4 = (fn) => async (req, res) => {
     const data = await fn(req);
     res.json({ success: true, ...data && typeof data === "object" ? data : {} });
   } catch (err) {
-    if (err instanceof AuthError) {
+    if (err instanceof AuthError || err instanceof HttpError) {
       return res.status(err.statusCode).json({ success: false, message: err.message });
     }
     console.error("[AUTH] Error inesperado:", err);
@@ -4548,8 +5006,22 @@ router5.post("/register/verify", handle4((req) => completeRegistration({
   phone: req.body?.phone,
   deviceInfo: device(req)
 })));
-router5.post("/login", handle4((req) => login({
+router5.post("/register/phone/start", handle4(async (req) => {
+  await startPhoneRegistration(req.body?.phone);
+  return { message: "Te enviamos un c\xF3digo por WhatsApp." };
+}));
+router5.post("/register/phone/verify", handle4((req) => completePhoneRegistration({
+  dni: req.body?.dni,
+  phone: req.body?.phone,
+  code: req.body?.code,
+  fullName: req.body?.fullName,
+  password: req.body?.password,
+  role: req.body?.role,
   email: req.body?.email,
+  deviceInfo: device(req)
+})));
+router5.post("/login", handle4((req) => login({
+  identifier: req.body?.phone ?? req.body?.identifier ?? req.body?.email,
   password: req.body?.password,
   deviceInfo: device(req)
 })));
@@ -4558,6 +5030,16 @@ router5.post("/logout", handle4(async (req) => {
   await logout(req.body?.refreshToken);
   return {};
 }));
+router5.post("/password/phone/forgot", handle4(async (req) => {
+  await startPhonePasswordReset(req.body?.phone);
+  return { message: "Si el celular est\xE1 registrado, te llegar\xE1 un c\xF3digo por WhatsApp." };
+}));
+router5.post("/password/phone/reset", handle4((req) => completePhonePasswordReset({
+  phone: req.body?.phone,
+  code: req.body?.code,
+  newPassword: req.body?.newPassword,
+  deviceInfo: device(req)
+})));
 router5.post("/password/forgot", handle4(async (req) => {
   await startPasswordReset(req.body?.email);
   return { message: "Si el correo est\xE1 registrado, te llegar\xE1 un c\xF3digo." };
@@ -4768,7 +5250,7 @@ var request = async (url) => {
   if (!res.ok) throw new HttpError(502, "El buscador de direcciones no responde. Intenta de nuevo.");
   return res.json();
 };
-var callGeocoding = (path10, params) => request(`${GEOCODING_BASE}${path10}?${new URLSearchParams({ language: "es", access_token: TOKEN, ...params })}`);
+var callGeocoding = (path12, params) => request(`${GEOCODING_BASE}${path12}?${new URLSearchParams({ language: "es", access_token: TOKEN, ...params })}`);
 var callSearchBox = (q) => request(
   `${SEARCHBOX_BASE}/forward?${new URLSearchParams({
     q,
@@ -5051,7 +5533,7 @@ var geo_routes_default = router6;
 var import_express7 = require("express");
 
 // server/services/restaurant.service.ts
-var import_crypto11 = __toESM(require("crypto"), 1);
+var import_crypto13 = __toESM(require("crypto"), 1);
 var toNum2 = (v) => Number(v);
 var toIso11 = (v) => v instanceof Date ? v.toISOString() : String(v);
 var cleanText6 = (v, max) => typeof v === "string" && v.trim() ? v.trim().slice(0, max) : void 0;
@@ -5092,7 +5574,7 @@ var RestaurantService = class {
       [input.ownerUserId]
     );
     if (existing[0]) throw new HttpError(409, "Ya tienes un restaurante publicado.");
-    const id = import_crypto11.default.randomUUID();
+    const id = import_crypto13.default.randomUUID();
     await pool2.execute(
       `INSERT INTO restaurants (id, owner_user_id, name, phone, address, lat, lng, city, photo_url, is_open, is_active)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1)`,
@@ -5171,7 +5653,7 @@ var RestaurantService = class {
     if (!name) throw new HttpError(400, "Falta el nombre del plato.");
     const price = Number(input.price);
     if (!Number.isFinite(price) || price <= 0) throw new HttpError(400, "Precio inv\xE1lido.");
-    const id = import_crypto11.default.randomUUID();
+    const id = import_crypto13.default.randomUUID();
     await getPool().execute(
       `INSERT INTO menu_items (id, restaurant_id, name, description, price, photo_url, is_available, sort_order)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -5340,7 +5822,7 @@ var restaurants_routes_default = router7;
 var import_express8 = require("express");
 
 // server/services/destination-change.service.ts
-var import_crypto12 = __toESM(require("crypto"), 1);
+var import_crypto14 = __toESM(require("crypto"), 1);
 var ACTIVE_STATUSES = ["DRIVER_ASSIGNED", "DRIVER_ARRIVING", "WAITING_FOR_OTP", "IN_PROGRESS"];
 var toIso12 = (v) => v instanceof Date ? v.toISOString() : String(v ?? "");
 var cleanText7 = (v, max) => typeof v === "string" && v.trim() ? v.trim().slice(0, max) : void 0;
@@ -5387,7 +5869,7 @@ var DestinationChangeService = class {
       if (existing[0]) throw new HttpError(409, "Ya hay una solicitud de cambio de destino pendiente para este pedido.");
       const distanceKm = Number(getGeodesicDistance(Number(r.origin_lat), Number(r.origin_lng), lat, lng).toFixed(3));
       const newPrice = Number((calculateNormalFare(distanceKm) * Number(r.multiplier || 1)).toFixed(2));
-      const id = import_crypto12.default.randomUUID();
+      const id = import_crypto14.default.randomUUID();
       const requesterRole = isPassenger ? "SOLICITANTE" : "MOTORIZADO";
       await conn.execute(
         `INSERT INTO destination_change_requests (
@@ -5509,11 +5991,282 @@ var DestinationChangeService = class {
 };
 
 // server/services/dispute.service.ts
-var import_crypto13 = __toESM(require("crypto"), 1);
-var APPEAL_WINDOW_HOURS = 48;
-var CATEGORIES = ["COBRO", "SERVICIO", "SEGURIDAD", "PRODUCTO", "OTRO"];
+var import_crypto16 = __toESM(require("crypto"), 1);
+
+// server/services/driver-safety.service.ts
+var import_crypto15 = __toESM(require("crypto"), 1);
+var CATEGORIES = ["CONDUCTA_INAPROPIADA", "MANEJO_TEMERARIO", "ALTERACION_PEDIDO", "AGRESION", "FRAUDE", "OTRO"];
+var MAX_INITIAL_HOURS = 24;
+var MAX_TOTAL_HOURS = 48;
 var toIso13 = (v) => v instanceof Date ? v.toISOString() : v ? String(v) : null;
 var cleanText8 = (v, max) => typeof v === "string" && v.trim() ? v.trim().slice(0, max) : void 0;
+var toIncidentView = (r) => ({
+  id: String(r.id),
+  driverId: String(r.driver_id),
+  rideId: r.ride_id ?? null,
+  reportedBy: String(r.reported_by),
+  reporterRole: r.reporter_role,
+  category: r.category,
+  description: String(r.description),
+  status: r.status,
+  driverResponse: r.driver_response ?? null,
+  driverRespondedAt: toIso13(r.driver_responded_at),
+  decidedBy: r.decided_by ?? null,
+  decidedAt: toIso13(r.decided_at),
+  decisionNote: r.decision_note ?? null,
+  createdAt: toIso13(r.created_at) || ""
+});
+var toRestrictionView = (r) => ({
+  id: String(r.id),
+  driverId: String(r.driver_id),
+  incidentId: r.incident_id ?? null,
+  reason: String(r.reason),
+  appliedBy: String(r.applied_by),
+  startsAt: toIso13(r.starts_at) || "",
+  endsAt: toIso13(r.ends_at) || "",
+  extended: Boolean(r.extended),
+  liftedAt: toIso13(r.lifted_at),
+  active: !r.lifted_at && new Date(r.ends_at).getTime() > Date.now(),
+  createdAt: toIso13(r.created_at) || ""
+});
+var adminAudit4 = async (conn, adminId, action, targetId, details) => {
+  await conn.execute(
+    "INSERT INTO audit_logs (actor_id, actor_role, action, target_type, target_id, details) VALUES (?, ?, ?, ?, ?, ?)",
+    [adminId, "ADMIN", action, "driver_safety", targetId, JSON.stringify(details)]
+  );
+};
+var FREEZING_DISPUTE_CATEGORIES = ["PRODUCTO", "SEGURIDAD"];
+var FREEZING_INCIDENT_CATEGORIES = ["ALTERACION_PEDIDO", "FRAUDE"];
+var freezeDriverForClaim = async (exec, driverId, source, refId, reporterId) => {
+  await exec.execute(`UPDATE driver_profiles SET status = 'SUSPENDED' WHERE user_id = ? AND status = 'APPROVED'`, [driverId]);
+  await exec.execute(`UPDATE drivers_online SET status = 'OFFLINE' WHERE driver_id = ? AND status = 'AVAILABLE'`, [driverId]);
+  await exec.execute(
+    "INSERT INTO audit_logs (actor_id, actor_role, action, target_type, target_id, details) VALUES (?, ?, ?, ?, ?, ?)",
+    [reporterId, "SOLICITANTE", "DRIVER_FROZEN_BY_CLAIM", "driver_safety", driverId, JSON.stringify({ source, refId })]
+  );
+};
+var DriverSafetyService = class _DriverSafetyService {
+  /** Denuncia formal. El cliente solo puede denunciar sobre un pedido suyo con ese motorizado. */
+  static async fileIncident(reporterId, reporterRole, driverId, category, description, rideId) {
+    if (!CATEGORIES.includes(category)) throw new HttpError(400, "Categor\xEDa de incidencia inv\xE1lida.");
+    const desc = cleanText8(description, 1e3);
+    if (!desc) throw new HttpError(400, "Describe lo ocurrido.");
+    const pool2 = getPool();
+    if (rideId) {
+      const [rows2] = await pool2.query("SELECT passenger_id, driver_id FROM rides WHERE id = ?", [rideId]);
+      const ride = rows2[0];
+      if (!ride) throw new HttpError(404, "Pedido no encontrado.");
+      if (reporterRole === "SOLICITANTE" && ride.passenger_id !== reporterId) throw new HttpError(403, "No puedes denunciar sobre un pedido que no es tuyo.");
+      if (String(ride.driver_id) !== driverId) throw new HttpError(400, "Ese motorizado no corresponde a ese pedido.");
+    }
+    const [drv] = await pool2.query("SELECT user_id FROM driver_profiles WHERE user_id = ?", [driverId]);
+    if (!drv[0]) throw new HttpError(404, "Motorizado no encontrado.");
+    const id = import_crypto15.default.randomUUID();
+    await pool2.execute(
+      `INSERT INTO driver_safety_incidents (id, driver_id, ride_id, reported_by, reporter_role, category, description)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [id, driverId, rideId ?? null, reporterId, reporterRole, category, desc]
+    );
+    if (reporterRole === "SOLICITANTE" && FREEZING_INCIDENT_CATEGORIES.includes(String(category))) {
+      await freezeDriverForClaim(pool2, driverId, "INCIDENT", id, reporterId);
+    }
+    const [rows] = await pool2.query("SELECT * FROM driver_safety_incidents WHERE id = ?", [id]);
+    return toIncidentView(rows[0]);
+  }
+  /** Historial de seguridad del motorizado (todas sus denuncias, cualquier estado). */
+  static async listForDriver(driverId) {
+    const [rows] = await getPool().query(
+      "SELECT * FROM driver_safety_incidents WHERE driver_id = ? ORDER BY created_at DESC",
+      [driverId]
+    );
+    return rows.map(toIncidentView);
+  }
+  static async list(status) {
+    const pool2 = getPool();
+    const [rows] = status ? await pool2.query("SELECT * FROM driver_safety_incidents WHERE status = ? ORDER BY created_at ASC", [status]) : await pool2.query(`SELECT * FROM driver_safety_incidents ORDER BY FIELD(status,'PENDING','UNDER_REVIEW','CONFIRMED','DISMISSED','FALSE_REPORT'), created_at ASC`);
+    return rows.map(toIncidentView);
+  }
+  /** Derecho de respuesta del afectado: una sola vez, mientras no haya decisión. */
+  static async respond(incidentId, driverId, response) {
+    const text = cleanText8(response, 1e3);
+    if (!text) throw new HttpError(400, "Escribe tu respuesta.");
+    return withTransaction(async (conn) => {
+      const [rows] = await conn.query("SELECT * FROM driver_safety_incidents WHERE id = ? FOR UPDATE", [incidentId]);
+      const r = rows[0];
+      if (!r) throw new HttpError(404, "Denuncia no encontrada.");
+      if (r.driver_id !== driverId) throw new HttpError(403, "Esta denuncia no es sobre ti.");
+      if (r.driver_response) throw new HttpError(409, "Ya enviaste tu respuesta.");
+      if (!["PENDING", "UNDER_REVIEW"].includes(String(r.status))) throw new HttpError(400, "Esta denuncia ya fue resuelta.");
+      await conn.execute("UPDATE driver_safety_incidents SET driver_response = ?, driver_responded_at = NOW(3), status = 'UNDER_REVIEW' WHERE id = ?", [text, incidentId]);
+      const [r2] = await conn.query("SELECT * FROM driver_safety_incidents WHERE id = ?", [incidentId]);
+      return toIncidentView(r2[0]);
+    });
+  }
+  /**
+   * Decisión humana de un admin. Puede, opcionalmente, aplicar una restricción
+   * temporal o confirmar una suspensión grave — nunca pasa nada automático.
+   */
+  static async decide(incidentId, adminId, decision, note, action) {
+    if (!["CONFIRMED", "DISMISSED", "FALSE_REPORT"].includes(decision)) throw new HttpError(400, "Decisi\xF3n inv\xE1lida.");
+    return withTransaction(async (conn) => {
+      const [rows] = await conn.query("SELECT * FROM driver_safety_incidents WHERE id = ? FOR UPDATE", [incidentId]);
+      const r = rows[0];
+      if (!r) throw new HttpError(404, "Denuncia no encontrada.");
+      if (["CONFIRMED", "DISMISSED", "FALSE_REPORT"].includes(String(r.status))) throw new HttpError(409, "Esta denuncia ya fue resuelta.");
+      await conn.execute(
+        "UPDATE driver_safety_incidents SET status = ?, decided_by = ?, decided_at = NOW(3), decision_note = ? WHERE id = ?",
+        [decision, adminId, cleanText8(note, 500) ?? null, incidentId]
+      );
+      await adminAudit4(conn, adminId, `SAFETY_INCIDENT_${decision}`, incidentId, { driverId: r.driver_id });
+      if (decision === "CONFIRMED" && action?.type === "RESTRICTION") {
+        await _DriverSafetyService._applyRestrictionTx(conn, String(r.driver_id), adminId, action.hours, "Decisi\xF3n sobre denuncia", incidentId);
+      } else if (decision === "CONFIRMED" && action?.type === "SUSPENSION") {
+        await conn.execute(`UPDATE driver_profiles SET status = 'SUSPENDED' WHERE user_id = ?`, [r.driver_id]);
+        await adminAudit4(conn, adminId, "DRIVER_SUSPENDED", String(r.driver_id), { incidentId });
+      }
+      const [r2] = await conn.query("SELECT * FROM driver_safety_incidents WHERE id = ?", [incidentId]);
+      return toIncidentView(r2[0]);
+    });
+  }
+  static async _applyRestrictionTx(conn, driverId, adminId, hours, reason, incidentId) {
+    const h = Math.min(Math.max(1, Math.round(hours)), MAX_INITIAL_HOURS);
+    const [active] = await conn.query(
+      `SELECT id FROM driver_restrictions WHERE driver_id = ? AND lifted_at IS NULL AND ends_at > NOW(3) FOR UPDATE`,
+      [driverId]
+    );
+    if (active[0]) throw new HttpError(409, "El motorizado ya tiene una restricci\xF3n activa; exti\xE9ndela en vez de crear otra.");
+    const id = import_crypto15.default.randomUUID();
+    await conn.execute(
+      `INSERT INTO driver_restrictions (id, driver_id, incident_id, reason, applied_by, ends_at)
+       VALUES (?, ?, ?, ?, ?, NOW(3) + INTERVAL ? HOUR)`,
+      [id, driverId, incidentId ?? null, reason.slice(0, 500), adminId, h]
+    );
+    await conn.execute(`UPDATE driver_profiles SET suspended_until = NOW(3) + INTERVAL ? HOUR WHERE user_id = ?`, [h, driverId]);
+  }
+  /** Restricción preventiva directa (sin pasar por una denuncia), máx. 24h. */
+  static async applyRestriction(driverId, adminId, hours, reason) {
+    const h = Number(hours);
+    if (!Number.isFinite(h) || h <= 0) throw new HttpError(400, "Indica cu\xE1ntas horas (m\xE1ximo 24).");
+    const r = cleanText8(reason, 500);
+    if (!r) throw new HttpError(400, "Escribe el motivo de la restricci\xF3n.");
+    return withTransaction(async (conn) => {
+      const [drv] = await conn.query("SELECT user_id FROM driver_profiles WHERE user_id = ? FOR UPDATE", [driverId]);
+      if (!drv[0]) throw new HttpError(404, "Motorizado no encontrado.");
+      await _DriverSafetyService._applyRestrictionTx(conn, driverId, adminId, h, r);
+      await adminAudit4(conn, adminId, "DRIVER_RESTRICTED", driverId, { hours: Math.min(h, MAX_INITIAL_HOURS), reason: r });
+      const [rows] = await conn.query(
+        "SELECT * FROM driver_restrictions WHERE driver_id = ? ORDER BY created_at DESC LIMIT 1",
+        [driverId]
+      );
+      return toRestrictionView(rows[0]);
+    });
+  }
+  /** Extensión excepcional, autorizada por otro admin ("supervisor"), hasta el tope de 48h totales. Una sola vez. */
+  static async extendRestriction(restrictionId, supervisorId, extraHours, reason) {
+    const extra = Number(extraHours);
+    if (!Number.isFinite(extra) || extra <= 0) throw new HttpError(400, "Indica cu\xE1ntas horas adicionales.");
+    const r = cleanText8(reason, 500);
+    if (!r) throw new HttpError(400, "Escribe el motivo de la extensi\xF3n.");
+    return withTransaction(async (conn) => {
+      const [rows] = await conn.query("SELECT * FROM driver_restrictions WHERE id = ? FOR UPDATE", [restrictionId]);
+      const row = rows[0];
+      if (!row) throw new HttpError(404, "Restricci\xF3n no encontrada.");
+      if (row.lifted_at || new Date(row.ends_at).getTime() <= Date.now()) throw new HttpError(400, "Esta restricci\xF3n ya no est\xE1 activa.");
+      if (row.extended) throw new HttpError(409, "Esta restricci\xF3n ya tuvo su \xFAnica extensi\xF3n posible.");
+      const totalHours = (new Date(row.ends_at).getTime() - new Date(row.starts_at).getTime()) / 36e5;
+      const cappedExtra = Math.min(extra, MAX_TOTAL_HOURS - totalHours);
+      if (cappedExtra <= 0) throw new HttpError(400, `No se puede extender: el tope total es de ${MAX_TOTAL_HOURS}h desde el inicio.`);
+      await conn.execute(
+        `UPDATE driver_restrictions SET ends_at = ends_at + INTERVAL ? HOUR, extended = 1, extended_by = ?, extension_reason = ?, extended_at = NOW(3) WHERE id = ?`,
+        [cappedExtra, supervisorId, r, restrictionId]
+      );
+      await conn.execute(`UPDATE driver_profiles SET suspended_until = suspended_until + INTERVAL ? HOUR WHERE user_id = ?`, [cappedExtra, row.driver_id]);
+      await adminAudit4(conn, supervisorId, "DRIVER_RESTRICTION_EXTENDED", restrictionId, { extraHours: cappedExtra, reason: r });
+      const [r2] = await conn.query("SELECT * FROM driver_restrictions WHERE id = ?", [restrictionId]);
+      return toRestrictionView(r2[0]);
+    });
+  }
+  static async liftRestriction(restrictionId, adminId) {
+    return withTransaction(async (conn) => {
+      const [rows] = await conn.query("SELECT * FROM driver_restrictions WHERE id = ? FOR UPDATE", [restrictionId]);
+      const row = rows[0];
+      if (!row) throw new HttpError(404, "Restricci\xF3n no encontrada.");
+      if (row.lifted_at) throw new HttpError(409, "Esta restricci\xF3n ya estaba levantada.");
+      await conn.execute(`UPDATE driver_restrictions SET lifted_by = ?, lifted_at = NOW(3), ends_at = NOW(3) WHERE id = ?`, [adminId, restrictionId]);
+      await conn.execute(`UPDATE driver_profiles SET suspended_until = NULL WHERE user_id = ? AND suspended_until > NOW(3)`, [row.driver_id]);
+      await adminAudit4(conn, adminId, "DRIVER_RESTRICTION_LIFTED", restrictionId, { driverId: row.driver_id });
+      const [r2] = await conn.query("SELECT * FROM driver_restrictions WHERE id = ?", [restrictionId]);
+      return toRestrictionView(r2[0]);
+    });
+  }
+  static async listRestrictions(driverId) {
+    const [rows] = await getPool().query(
+      "SELECT * FROM driver_restrictions WHERE driver_id = ? ORDER BY created_at DESC",
+      [driverId]
+    );
+    return rows.map(toRestrictionView);
+  }
+  /**
+   * Reportes "el conductor me pidió cancelar" (SOS pasajero en TAXI, Fase 2) y
+   * puntos de conducta actuales (100 - 20 por cada reporte, piso 0).
+   */
+  static async pressuredCancelReports(driverId) {
+    const pool2 = getPool();
+    const [prof] = await pool2.query("SELECT conduct_points FROM driver_profiles WHERE user_id = ?", [driverId]);
+    const [rows] = await pool2.query(
+      "SELECT id, ride_id, reported_by, created_at FROM driver_pressured_cancel_reports WHERE driver_id = ? ORDER BY created_at DESC",
+      [driverId]
+    );
+    return {
+      conductPoints: prof[0] ? Number(prof[0].conduct_points) : 100,
+      reports: rows.map((r) => ({
+        id: String(r.id),
+        rideId: r.ride_id ? String(r.ride_id) : null,
+        reportedBy: String(r.reported_by),
+        createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at)
+      }))
+    };
+  }
+  /** Suspensión por falta grave confirmada (distinta de la restricción temporal: no expira sola). */
+  static async suspend(driverId, adminId, reason) {
+    const r = cleanText8(reason, 500);
+    if (!r) throw new HttpError(400, "Escribe el motivo de la suspensi\xF3n.");
+    const pool2 = getPool();
+    const [res] = await pool2.execute(`UPDATE driver_profiles SET status = 'SUSPENDED' WHERE user_id = ?`, [driverId]);
+    if (res.affectedRows === 0) throw new HttpError(404, "Motorizado no encontrado.");
+    await pool2.execute(
+      "INSERT INTO audit_logs (actor_id, actor_role, action, target_type, target_id, details) VALUES (?, ?, ?, ?, ?, ?)",
+      [adminId, "ADMIN", "DRIVER_SUSPENDED", "driver_safety", driverId, JSON.stringify({ reason: r })]
+    );
+  }
+  static async liftSuspension(driverId, adminId) {
+    const pool2 = getPool();
+    const [res] = await pool2.execute(`UPDATE driver_profiles SET status = 'APPROVED' WHERE user_id = ? AND status = 'SUSPENDED'`, [driverId]);
+    if (res.affectedRows === 0) throw new HttpError(409, "Este motorizado no est\xE1 suspendido.");
+    await pool2.execute(
+      "INSERT INTO audit_logs (actor_id, actor_role, action, target_type, target_id, details) VALUES (?, ?, ?, ?, ?, ?)",
+      [adminId, "ADMIN", "DRIVER_SUSPENSION_LIFTED", "driver_safety", driverId, JSON.stringify({})]
+    );
+  }
+  /** Expulsión definitiva — distinta de la suspensión: bloquea la cuenta entera (login incluido), no solo el despacho. */
+  static async expel(driverId, adminId, reason) {
+    const r = cleanText8(reason, 500);
+    if (!r) throw new HttpError(400, "Escribe el motivo de la expulsi\xF3n.");
+    const pool2 = getPool();
+    const [res] = await pool2.execute(`UPDATE users SET is_blocked = 1 WHERE id = ?`, [driverId]);
+    if (res.affectedRows === 0) throw new HttpError(404, "Usuario no encontrado.");
+    await pool2.execute(
+      "INSERT INTO audit_logs (actor_id, actor_role, action, target_type, target_id, details) VALUES (?, ?, ?, ?, ?, ?)",
+      [adminId, "ADMIN", "DRIVER_EXPELLED", "driver_safety", driverId, JSON.stringify({ reason: r })]
+    );
+  }
+};
+
+// server/services/dispute.service.ts
+var APPEAL_WINDOW_HOURS = 48;
+var CATEGORIES2 = ["COBRO", "SERVICIO", "SEGURIDAD", "PRODUCTO", "OTRO"];
+var toIso14 = (v) => v instanceof Date ? v.toISOString() : v ? String(v) : null;
+var cleanText9 = (v, max) => typeof v === "string" && v.trim() ? v.trim().slice(0, max) : void 0;
 var toView10 = (r) => ({
   id: String(r.id),
   rideId: String(r.ride_id),
@@ -5525,9 +6278,9 @@ var toView10 = (r) => ({
   status: r.status,
   decision: r.decision ?? null,
   decidedBy: r.decided_by ?? null,
-  decidedAt: toIso13(r.decided_at),
-  decisionNotifiedAt: toIso13(r.decision_notified_at),
-  createdAt: toIso13(r.created_at) || ""
+  decidedAt: toIso14(r.decided_at),
+  decisionNotifiedAt: toIso14(r.decision_notified_at),
+  createdAt: toIso14(r.created_at) || ""
 });
 var toAppealView = (r) => ({
   id: String(r.id),
@@ -5538,13 +6291,13 @@ var toAppealView = (r) => ({
   status: r.status,
   decision: r.decision ?? null,
   decidedBy: r.decided_by ?? null,
-  decidedAt: toIso13(r.decided_at),
-  createdAt: toIso13(r.created_at) || ""
+  decidedAt: toIso14(r.decided_at),
+  createdAt: toIso14(r.created_at) || ""
 });
 var DisputeService = class {
   static async file(rideId, userId, category, description, proposedAdjustment) {
-    if (!CATEGORIES.includes(category)) throw new HttpError(400, "Categor\xEDa de reclamo inv\xE1lida.");
-    const desc = cleanText8(description, 1500);
+    if (!CATEGORIES2.includes(category)) throw new HttpError(400, "Categor\xEDa de reclamo inv\xE1lida.");
+    const desc = cleanText9(description, 1500);
     if (!desc) throw new HttpError(400, "Describe tu reclamo.");
     const adj = proposedAdjustment === void 0 || proposedAdjustment === null || proposedAdjustment === "" ? null : Number(proposedAdjustment);
     if (adj !== null && (!Number.isFinite(adj) || adj < 0)) throw new HttpError(400, "Monto propuesto inv\xE1lido.");
@@ -5561,7 +6314,7 @@ var DisputeService = class {
         [rideId, userId]
       );
       if (existing[0]) throw new HttpError(409, "Ya tienes un reclamo abierto sobre este pedido.");
-      const id = import_crypto13.default.randomUUID();
+      const id = import_crypto16.default.randomUUID();
       const filerRole = isPassenger ? "SOLICITANTE" : "MOTORIZADO";
       await conn.execute(
         `INSERT INTO disputes (id, ride_id, filed_by, filer_role, category, description, proposed_adjustment) VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -5571,6 +6324,9 @@ var DisputeService = class {
         "INSERT INTO operational_events (ride_id, actor_role, actor_id, action, result) VALUES (?, ?, ?, ?, ?)",
         [rideId, filerRole, userId, "DISPUTE_FILED", "OK"]
       );
+      if (isPassenger && r.driver_id && FREEZING_DISPUTE_CATEGORIES.includes(String(category))) {
+        await freezeDriverForClaim(conn, String(r.driver_id), "DISPUTE", id, userId);
+      }
       const [r2] = await conn.query("SELECT * FROM disputes WHERE id = ?", [id]);
       return toView10(r2[0]);
     });
@@ -5621,7 +6377,7 @@ var DisputeService = class {
   }
   /** Decisión humana obligatoria de soporte. */
   static async decide(disputeId, adminId, decision) {
-    const text = cleanText8(decision, 1e3);
+    const text = cleanText9(decision, 1e3);
     if (!text) throw new HttpError(400, "Escribe la decisi\xF3n.");
     return withTransaction(async (conn) => {
       const [rows] = await conn.query("SELECT * FROM disputes WHERE id = ? FOR UPDATE", [disputeId]);
@@ -5642,7 +6398,7 @@ var DisputeService = class {
   }
   /** Apelación de cliente o motorizado, dentro de las 48h desde la última notificación. */
   static async appeal(disputeId, userId, reason) {
-    const text = cleanText8(reason, 1e3);
+    const text = cleanText9(reason, 1e3);
     if (!text) throw new HttpError(400, "Explica por qu\xE9 apelas.");
     return withTransaction(async (conn) => {
       const [rows] = await conn.query("SELECT * FROM disputes WHERE id = ? FOR UPDATE", [disputeId]);
@@ -5661,7 +6417,7 @@ var DisputeService = class {
       })();
       const [openAppeal] = await conn.query(`SELECT id FROM dispute_appeals WHERE dispute_id = ? AND status = 'PENDING'`, [disputeId]);
       if (openAppeal[0]) throw new HttpError(409, "Ya hay una apelaci\xF3n pendiente de resolver.");
-      const id = import_crypto13.default.randomUUID();
+      const id = import_crypto16.default.randomUUID();
       await conn.execute(
         `INSERT INTO dispute_appeals (id, dispute_id, level, filed_by, reason) VALUES (?, ?, ?, ?, ?)`,
         [id, disputeId, level, userId, text]
@@ -5677,7 +6433,7 @@ var DisputeService = class {
   }
   /** Revisión de segunda (supervisor) o tercera (admin superior) instancia. */
   static async decideAppeal(appealId, adminId, decision) {
-    const text = cleanText8(decision, 1e3);
+    const text = cleanText9(decision, 1e3);
     if (!text) throw new HttpError(400, "Escribe la decisi\xF3n de la apelaci\xF3n.");
     return withTransaction(async (conn) => {
       const [rows] = await conn.query("SELECT * FROM dispute_appeals WHERE id = ? FOR UPDATE", [appealId]);
@@ -5701,9 +6457,9 @@ var DisputeService = class {
 };
 
 // server/services/tip.service.ts
-var import_crypto14 = __toESM(require("crypto"), 1);
+var import_crypto17 = __toESM(require("crypto"), 1);
 var money3 = (n) => Math.round(n * 100) / 100;
-var toIso14 = (v) => v instanceof Date ? v.toISOString() : v ? String(v) : null;
+var toIso15 = (v) => v instanceof Date ? v.toISOString() : v ? String(v) : null;
 var LEVEL_LABEL = {
   BUENO: "Cliente Bueno",
   ESTRELLA: "Cliente Estrella",
@@ -5716,8 +6472,8 @@ var BENEFITS = [
   { title: "Ofertas de restaurantes", description: "2x1, viernes de descuento y liquidaciones en restaurantes aliados.", minLevel: "ESTRELLA" }
 ];
 var LEVEL_RANK = { BUENO: 0, ESTRELLA: 1, SOLIDARIO: 2 };
-var newTipId = () => `tip_${Date.now().toString(36)}_${import_crypto14.default.randomBytes(4).toString("hex")}`;
-var newRedeemId = () => `trb_${Date.now().toString(36)}_${import_crypto14.default.randomBytes(4).toString("hex")}`;
+var newTipId = () => `tip_${Date.now().toString(36)}_${import_crypto17.default.randomBytes(4).toString("hex")}`;
+var newRedeemId = () => `trb_${Date.now().toString(36)}_${import_crypto17.default.randomBytes(4).toString("hex")}`;
 var reputationFor = (points, freeRideCredits) => {
   const level = levelFor(points);
   const nextLevelAt = level === "BUENO" ? 100 : level === "ESTRELLA" ? 300 : null;
@@ -5739,7 +6495,7 @@ var toTipView = (r) => ({
   custody: r.custody,
   points: Number(r.points),
   thanked: r.thanked === 1 || r.thanked === true,
-  createdAt: toIso14(r.created_at) || ""
+  createdAt: toIso15(r.created_at) || ""
 });
 var TipService = class {
   /** El cliente deja propina al terminar el pedido (encomienda/comida/taxi). */
@@ -5789,7 +6545,7 @@ var TipService = class {
           `INSERT INTO wallet_movements (id, driver_id, type, amount, balance_after, description, ride_id)
            VALUES (?, ?, 'tip_custody_pending', ?, ?, ?, ?)`,
           [
-            `wm_${Date.now().toString(36)}_${import_crypto14.default.randomBytes(4).toString("hex")}`,
+            `wm_${Date.now().toString(36)}_${import_crypto17.default.randomBytes(4).toString("hex")}`,
             ride.driver_id,
             money3(amount),
             money3(Number(w[0].tip_custody_pending)),
@@ -5803,7 +6559,7 @@ var TipService = class {
           `INSERT INTO wallet_movements (id, driver_id, type, amount, balance_after, description, ride_id)
            VALUES (?, ?, 'tip_direct', ?, ?, ?, ?)`,
           [
-            `wm_${Date.now().toString(36)}_${import_crypto14.default.randomBytes(4).toString("hex")}`,
+            `wm_${Date.now().toString(36)}_${import_crypto17.default.randomBytes(4).toString("hex")}`,
             ride.driver_id,
             money3(amount),
             money3(Number(wallet[0].cash_debt)),
@@ -5874,7 +6630,7 @@ var TipService = class {
       await conn.execute(
         `INSERT INTO wallet_movements (id, driver_id, type, amount, balance_after, description, created_by)
          VALUES (?, ?, 'tip_custody_payout', ?, 0, 'Dep\xF3sito de propinas en custodia (lunes)', ?)`,
-        [`wm_${Date.now().toString(36)}_${import_crypto14.default.randomBytes(4).toString("hex")}`, driverId, pending, adminId]
+        [`wm_${Date.now().toString(36)}_${import_crypto17.default.randomBytes(4).toString("hex")}`, driverId, pending, adminId]
       );
       return pending;
     });
@@ -6039,16 +6795,16 @@ var admin_routes_default = router8;
 
 // server/routes/driver-documents.routes.ts
 var import_express9 = require("express");
-var import_fs3 = __toESM(require("fs"), 1);
-var import_path4 = __toESM(require("path"), 1);
-var import_crypto15 = __toESM(require("crypto"), 1);
+var import_fs4 = __toESM(require("fs"), 1);
+var import_path5 = __toESM(require("path"), 1);
+var import_crypto18 = __toESM(require("crypto"), 1);
 var import_multer = __toESM(require("multer"), 1);
 
 // server/services/driver-documents.service.ts
-var import_fs2 = __toESM(require("fs"), 1);
-var import_path3 = __toESM(require("path"), 1);
-var UPLOAD_ROOT2 = import_path3.default.join(process.cwd(), "uploads", "driver-docs");
-var toIso15 = (v) => v instanceof Date ? v.toISOString() : v ? String(v) : null;
+var import_fs3 = __toESM(require("fs"), 1);
+var import_path4 = __toESM(require("path"), 1);
+var UPLOAD_ROOT2 = import_path4.default.join(process.cwd(), "uploads", "driver-docs");
+var toIso16 = (v) => v instanceof Date ? v.toISOString() : v ? String(v) : null;
 var str = (v, max) => {
   const s = typeof v === "string" ? v.trim().slice(0, max) : "";
   return s || null;
@@ -6071,11 +6827,11 @@ var toView11 = (r) => ({
     color: r.vehicle_color ?? null
   },
   licenseNumber: r.license_number ?? null,
-  licenseExpiry: toIso15(r.license_expiry),
+  licenseExpiry: toIso16(r.license_expiry),
   yapePlinPhone: r.yape_plin_phone ?? null,
   hasLicensePhoto: Boolean(r.license_photo_path),
   hasVehiclePhoto: Boolean(r.vehicle_photo_path),
-  documentsSubmittedAt: toIso15(r.documents_submitted_at),
+  documentsSubmittedAt: toIso16(r.documents_submitted_at),
   rejectionReason: r.rejection_reason ?? null
 });
 var VALID_VEHICLE_CATEGORIES = /* @__PURE__ */ new Set(["MOTO", "AUTO"]);
@@ -6100,12 +6856,12 @@ var toTaxiChecklistView = (r) => {
     userId: String(r?.user_id || ""),
     dniNumber: r?.dni_number ?? null,
     licenseCategory: r?.license_category ?? null,
-    soatExpiry: toIso15(r?.soat_expiry),
-    technicalReviewExpiry: toIso15(r?.technical_review_expiry),
+    soatExpiry: toIso16(r?.soat_expiry),
+    technicalReviewExpiry: toIso16(r?.technical_review_expiry),
     tucNumber: r?.tuc_number ?? null,
     hasAllPhotos: photosOk,
     complete,
-    submittedAt: toIso15(r?.submitted_at)
+    submittedAt: toIso16(r?.submitted_at)
   };
 };
 var DriverDocumentsService = class _DriverDocumentsService {
@@ -6115,6 +6871,7 @@ var DriverDocumentsService = class _DriverDocumentsService {
     return toView11(rows[0]);
   }
   static async submit(driverId, input) {
+    await assertDriverIdentity(getPool(), driverId);
     const vehicleCategory = typeof input.vehicleCategory === "string" ? input.vehicleCategory.trim().toUpperCase() : "";
     if (!VALID_VEHICLE_CATEGORIES.has(vehicleCategory)) {
       throw new HttpError(400, "Elige el tipo de veh\xEDculo: Moto o Auto.");
@@ -6244,8 +7001,8 @@ var DriverDocumentsService = class _DriverDocumentsService {
     if (!r) throw new HttpError(404, "No encontrado.");
     const rel = kind === "license" ? r.license_photo_path : r.vehicle_photo_path;
     if (!rel) throw new HttpError(404, "Todav\xEDa no sube esta foto.");
-    const full = import_path3.default.join(UPLOAD_ROOT2, String(rel));
-    if (!full.startsWith(UPLOAD_ROOT2) || !import_fs2.default.existsSync(full)) throw new HttpError(404, "Archivo no encontrado.");
+    const full = import_path4.default.join(UPLOAD_ROOT2, String(rel));
+    if (!full.startsWith(UPLOAD_ROOT2) || !import_fs3.default.existsSync(full)) throw new HttpError(404, "Archivo no encontrado.");
     return full;
   }
 };
@@ -6268,14 +7025,14 @@ var EXT_BY_MIME = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp
 var storage = import_multer.default.diskStorage({
   destination: (req, _file, cb) => {
     const driverId = uid6(req);
-    const dir = import_path4.default.join(UPLOAD_ROOT2, driverId);
-    import_fs3.default.mkdirSync(dir, { recursive: true });
+    const dir = import_path5.default.join(UPLOAD_ROOT2, driverId);
+    import_fs4.default.mkdirSync(dir, { recursive: true });
     cb(null, dir);
   },
   filename: (_req, file, cb) => {
     const ext = EXT_BY_MIME[file.mimetype] || "bin";
     const kind = file.fieldname === "vehiclePhoto" ? "vehicle" : "license";
-    cb(null, `${kind}_${import_crypto15.default.randomBytes(4).toString("hex")}.${ext}`);
+    cb(null, `${kind}_${import_crypto18.default.randomBytes(4).toString("hex")}.${ext}`);
   }
 });
 var upload = (0, import_multer.default)({
@@ -6332,13 +7089,13 @@ var TAXI_FIELDS = ["dniPhoto", "soatPhoto", "technicalReviewPhoto", "tucPhoto", 
 var taxiUpload = (0, import_multer.default)({
   storage: import_multer.default.diskStorage({
     destination: (req, _file, cb) => {
-      const dir = import_path4.default.join(UPLOAD_ROOT2, uid6(req), "taxi");
-      import_fs3.default.mkdirSync(dir, { recursive: true });
+      const dir = import_path5.default.join(UPLOAD_ROOT2, uid6(req), "taxi");
+      import_fs4.default.mkdirSync(dir, { recursive: true });
       cb(null, dir);
     },
     filename: (_req, file, cb) => {
       const ext = EXT_BY_MIME[file.mimetype] || "bin";
-      cb(null, `${file.fieldname}_${import_crypto15.default.randomBytes(4).toString("hex")}.${ext}`);
+      cb(null, `${file.fieldname}_${import_crypto18.default.randomBytes(4).toString("hex")}.${ext}`);
     }
   }),
   limits: { fileSize: 5 * 1024 * 1024, files: TAXI_FIELDS.length },
@@ -6531,17 +7288,17 @@ var push_routes_default = router10;
 
 // server/routes/ride-evidence.routes.ts
 var import_express11 = require("express");
-var import_fs5 = __toESM(require("fs"), 1);
-var import_path6 = __toESM(require("path"), 1);
+var import_fs6 = __toESM(require("fs"), 1);
+var import_path7 = __toESM(require("path"), 1);
 var import_multer2 = __toESM(require("multer"), 1);
 
 // server/services/ride-evidence.service.ts
-var import_fs4 = __toESM(require("fs"), 1);
-var import_path5 = __toESM(require("path"), 1);
-var import_crypto16 = __toESM(require("crypto"), 1);
-var EVIDENCE_UPLOAD_ROOT = import_path5.default.join(process.cwd(), "uploads", "ride-evidence");
+var import_fs5 = __toESM(require("fs"), 1);
+var import_path6 = __toESM(require("path"), 1);
+var import_crypto19 = __toESM(require("crypto"), 1);
+var EVIDENCE_UPLOAD_ROOT = import_path6.default.join(process.cwd(), "uploads", "ride-evidence");
 var STAGES = ["PICKUP", "DELIVERY", "INCIDENT", "CUSTODY", "RETURN"];
-var toIso16 = (v) => v instanceof Date ? v.toISOString() : String(v ?? "");
+var toIso17 = (v) => v instanceof Date ? v.toISOString() : String(v ?? "");
 var toView12 = (r) => ({
   id: String(r.id),
   rideId: String(r.ride_id),
@@ -6549,7 +7306,7 @@ var toView12 = (r) => ({
   stage: r.stage,
   lat: r.lat !== null && r.lat !== void 0 ? Number(r.lat) : null,
   lng: r.lng !== null && r.lng !== void 0 ? Number(r.lng) : null,
-  createdAt: toIso16(r.created_at)
+  createdAt: toIso17(r.created_at)
 });
 var ridePartiesOrThrow = async (rideId, userId, isAdmin5) => {
   const [rows] = await getPool().query(
@@ -6607,12 +7364,12 @@ var RideEvidenceService = class {
     const r = rows[0];
     if (!r) throw new HttpError(404, "No encontrado.");
     await ridePartiesOrThrow(String(r.ride_id), userId, isAdmin5);
-    const full = import_path5.default.join(EVIDENCE_UPLOAD_ROOT, String(r.file_path));
-    if (!full.startsWith(EVIDENCE_UPLOAD_ROOT) || !import_fs4.default.existsSync(full)) throw new HttpError(404, "Archivo no encontrado.");
+    const full = import_path6.default.join(EVIDENCE_UPLOAD_ROOT, String(r.file_path));
+    if (!full.startsWith(EVIDENCE_UPLOAD_ROOT) || !import_fs5.default.existsSync(full)) throw new HttpError(404, "Archivo no encontrado.");
     return full;
   }
   static randomName(ext) {
-    return `${import_crypto16.default.randomBytes(8).toString("hex")}.${ext}`;
+    return `${import_crypto19.default.randomBytes(8).toString("hex")}.${ext}`;
   }
 };
 
@@ -6635,8 +7392,8 @@ var EXT_BY_MIME2 = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "web
 var storage2 = import_multer2.default.diskStorage({
   destination: (req, _file, cb) => {
     const rideId = req.params.rideId;
-    const dir = import_path6.default.join(EVIDENCE_UPLOAD_ROOT, rideId);
-    import_fs5.default.mkdirSync(dir, { recursive: true });
+    const dir = import_path7.default.join(EVIDENCE_UPLOAD_ROOT, rideId);
+    import_fs6.default.mkdirSync(dir, { recursive: true });
     cb(null, dir);
   },
   filename: (_req, file, cb) => cb(null, RideEvidenceService.randomName(EXT_BY_MIME2[file.mimetype] || "bin"))
@@ -6751,264 +7508,6 @@ var dispute_routes_default = router13;
 
 // server/routes/driver-safety.routes.ts
 var import_express14 = require("express");
-
-// server/services/driver-safety.service.ts
-var import_crypto17 = __toESM(require("crypto"), 1);
-var CATEGORIES2 = ["CONDUCTA_INAPROPIADA", "MANEJO_TEMERARIO", "ALTERACION_PEDIDO", "AGRESION", "FRAUDE", "OTRO"];
-var MAX_INITIAL_HOURS = 24;
-var MAX_TOTAL_HOURS = 48;
-var toIso17 = (v) => v instanceof Date ? v.toISOString() : v ? String(v) : null;
-var cleanText9 = (v, max) => typeof v === "string" && v.trim() ? v.trim().slice(0, max) : void 0;
-var toIncidentView = (r) => ({
-  id: String(r.id),
-  driverId: String(r.driver_id),
-  rideId: r.ride_id ?? null,
-  reportedBy: String(r.reported_by),
-  reporterRole: r.reporter_role,
-  category: r.category,
-  description: String(r.description),
-  status: r.status,
-  driverResponse: r.driver_response ?? null,
-  driverRespondedAt: toIso17(r.driver_responded_at),
-  decidedBy: r.decided_by ?? null,
-  decidedAt: toIso17(r.decided_at),
-  decisionNote: r.decision_note ?? null,
-  createdAt: toIso17(r.created_at) || ""
-});
-var toRestrictionView = (r) => ({
-  id: String(r.id),
-  driverId: String(r.driver_id),
-  incidentId: r.incident_id ?? null,
-  reason: String(r.reason),
-  appliedBy: String(r.applied_by),
-  startsAt: toIso17(r.starts_at) || "",
-  endsAt: toIso17(r.ends_at) || "",
-  extended: Boolean(r.extended),
-  liftedAt: toIso17(r.lifted_at),
-  active: !r.lifted_at && new Date(r.ends_at).getTime() > Date.now(),
-  createdAt: toIso17(r.created_at) || ""
-});
-var adminAudit4 = async (conn, adminId, action, targetId, details) => {
-  await conn.execute(
-    "INSERT INTO audit_logs (actor_id, actor_role, action, target_type, target_id, details) VALUES (?, ?, ?, ?, ?, ?)",
-    [adminId, "ADMIN", action, "driver_safety", targetId, JSON.stringify(details)]
-  );
-};
-var DriverSafetyService = class _DriverSafetyService {
-  /** Denuncia formal. El cliente solo puede denunciar sobre un pedido suyo con ese motorizado. */
-  static async fileIncident(reporterId, reporterRole, driverId, category, description, rideId) {
-    if (!CATEGORIES2.includes(category)) throw new HttpError(400, "Categor\xEDa de incidencia inv\xE1lida.");
-    const desc = cleanText9(description, 1e3);
-    if (!desc) throw new HttpError(400, "Describe lo ocurrido.");
-    const pool2 = getPool();
-    if (rideId) {
-      const [rows2] = await pool2.query("SELECT passenger_id, driver_id FROM rides WHERE id = ?", [rideId]);
-      const ride = rows2[0];
-      if (!ride) throw new HttpError(404, "Pedido no encontrado.");
-      if (reporterRole === "SOLICITANTE" && ride.passenger_id !== reporterId) throw new HttpError(403, "No puedes denunciar sobre un pedido que no es tuyo.");
-      if (String(ride.driver_id) !== driverId) throw new HttpError(400, "Ese motorizado no corresponde a ese pedido.");
-    }
-    const [drv] = await pool2.query("SELECT user_id FROM driver_profiles WHERE user_id = ?", [driverId]);
-    if (!drv[0]) throw new HttpError(404, "Motorizado no encontrado.");
-    const id = import_crypto17.default.randomUUID();
-    await pool2.execute(
-      `INSERT INTO driver_safety_incidents (id, driver_id, ride_id, reported_by, reporter_role, category, description)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [id, driverId, rideId ?? null, reporterId, reporterRole, category, desc]
-    );
-    const [rows] = await pool2.query("SELECT * FROM driver_safety_incidents WHERE id = ?", [id]);
-    return toIncidentView(rows[0]);
-  }
-  /** Historial de seguridad del motorizado (todas sus denuncias, cualquier estado). */
-  static async listForDriver(driverId) {
-    const [rows] = await getPool().query(
-      "SELECT * FROM driver_safety_incidents WHERE driver_id = ? ORDER BY created_at DESC",
-      [driverId]
-    );
-    return rows.map(toIncidentView);
-  }
-  static async list(status) {
-    const pool2 = getPool();
-    const [rows] = status ? await pool2.query("SELECT * FROM driver_safety_incidents WHERE status = ? ORDER BY created_at ASC", [status]) : await pool2.query(`SELECT * FROM driver_safety_incidents ORDER BY FIELD(status,'PENDING','UNDER_REVIEW','CONFIRMED','DISMISSED','FALSE_REPORT'), created_at ASC`);
-    return rows.map(toIncidentView);
-  }
-  /** Derecho de respuesta del afectado: una sola vez, mientras no haya decisión. */
-  static async respond(incidentId, driverId, response) {
-    const text = cleanText9(response, 1e3);
-    if (!text) throw new HttpError(400, "Escribe tu respuesta.");
-    return withTransaction(async (conn) => {
-      const [rows] = await conn.query("SELECT * FROM driver_safety_incidents WHERE id = ? FOR UPDATE", [incidentId]);
-      const r = rows[0];
-      if (!r) throw new HttpError(404, "Denuncia no encontrada.");
-      if (r.driver_id !== driverId) throw new HttpError(403, "Esta denuncia no es sobre ti.");
-      if (r.driver_response) throw new HttpError(409, "Ya enviaste tu respuesta.");
-      if (!["PENDING", "UNDER_REVIEW"].includes(String(r.status))) throw new HttpError(400, "Esta denuncia ya fue resuelta.");
-      await conn.execute("UPDATE driver_safety_incidents SET driver_response = ?, driver_responded_at = NOW(3), status = 'UNDER_REVIEW' WHERE id = ?", [text, incidentId]);
-      const [r2] = await conn.query("SELECT * FROM driver_safety_incidents WHERE id = ?", [incidentId]);
-      return toIncidentView(r2[0]);
-    });
-  }
-  /**
-   * Decisión humana de un admin. Puede, opcionalmente, aplicar una restricción
-   * temporal o confirmar una suspensión grave — nunca pasa nada automático.
-   */
-  static async decide(incidentId, adminId, decision, note, action) {
-    if (!["CONFIRMED", "DISMISSED", "FALSE_REPORT"].includes(decision)) throw new HttpError(400, "Decisi\xF3n inv\xE1lida.");
-    return withTransaction(async (conn) => {
-      const [rows] = await conn.query("SELECT * FROM driver_safety_incidents WHERE id = ? FOR UPDATE", [incidentId]);
-      const r = rows[0];
-      if (!r) throw new HttpError(404, "Denuncia no encontrada.");
-      if (["CONFIRMED", "DISMISSED", "FALSE_REPORT"].includes(String(r.status))) throw new HttpError(409, "Esta denuncia ya fue resuelta.");
-      await conn.execute(
-        "UPDATE driver_safety_incidents SET status = ?, decided_by = ?, decided_at = NOW(3), decision_note = ? WHERE id = ?",
-        [decision, adminId, cleanText9(note, 500) ?? null, incidentId]
-      );
-      await adminAudit4(conn, adminId, `SAFETY_INCIDENT_${decision}`, incidentId, { driverId: r.driver_id });
-      if (decision === "CONFIRMED" && action?.type === "RESTRICTION") {
-        await _DriverSafetyService._applyRestrictionTx(conn, String(r.driver_id), adminId, action.hours, "Decisi\xF3n sobre denuncia", incidentId);
-      } else if (decision === "CONFIRMED" && action?.type === "SUSPENSION") {
-        await conn.execute(`UPDATE driver_profiles SET status = 'SUSPENDED' WHERE user_id = ?`, [r.driver_id]);
-        await adminAudit4(conn, adminId, "DRIVER_SUSPENDED", String(r.driver_id), { incidentId });
-      }
-      const [r2] = await conn.query("SELECT * FROM driver_safety_incidents WHERE id = ?", [incidentId]);
-      return toIncidentView(r2[0]);
-    });
-  }
-  static async _applyRestrictionTx(conn, driverId, adminId, hours, reason, incidentId) {
-    const h = Math.min(Math.max(1, Math.round(hours)), MAX_INITIAL_HOURS);
-    const [active] = await conn.query(
-      `SELECT id FROM driver_restrictions WHERE driver_id = ? AND lifted_at IS NULL AND ends_at > NOW(3) FOR UPDATE`,
-      [driverId]
-    );
-    if (active[0]) throw new HttpError(409, "El motorizado ya tiene una restricci\xF3n activa; exti\xE9ndela en vez de crear otra.");
-    const id = import_crypto17.default.randomUUID();
-    await conn.execute(
-      `INSERT INTO driver_restrictions (id, driver_id, incident_id, reason, applied_by, ends_at)
-       VALUES (?, ?, ?, ?, ?, NOW(3) + INTERVAL ? HOUR)`,
-      [id, driverId, incidentId ?? null, reason.slice(0, 500), adminId, h]
-    );
-    await conn.execute(`UPDATE driver_profiles SET suspended_until = NOW(3) + INTERVAL ? HOUR WHERE user_id = ?`, [h, driverId]);
-  }
-  /** Restricción preventiva directa (sin pasar por una denuncia), máx. 24h. */
-  static async applyRestriction(driverId, adminId, hours, reason) {
-    const h = Number(hours);
-    if (!Number.isFinite(h) || h <= 0) throw new HttpError(400, "Indica cu\xE1ntas horas (m\xE1ximo 24).");
-    const r = cleanText9(reason, 500);
-    if (!r) throw new HttpError(400, "Escribe el motivo de la restricci\xF3n.");
-    return withTransaction(async (conn) => {
-      const [drv] = await conn.query("SELECT user_id FROM driver_profiles WHERE user_id = ? FOR UPDATE", [driverId]);
-      if (!drv[0]) throw new HttpError(404, "Motorizado no encontrado.");
-      await _DriverSafetyService._applyRestrictionTx(conn, driverId, adminId, h, r);
-      await adminAudit4(conn, adminId, "DRIVER_RESTRICTED", driverId, { hours: Math.min(h, MAX_INITIAL_HOURS), reason: r });
-      const [rows] = await conn.query(
-        "SELECT * FROM driver_restrictions WHERE driver_id = ? ORDER BY created_at DESC LIMIT 1",
-        [driverId]
-      );
-      return toRestrictionView(rows[0]);
-    });
-  }
-  /** Extensión excepcional, autorizada por otro admin ("supervisor"), hasta el tope de 48h totales. Una sola vez. */
-  static async extendRestriction(restrictionId, supervisorId, extraHours, reason) {
-    const extra = Number(extraHours);
-    if (!Number.isFinite(extra) || extra <= 0) throw new HttpError(400, "Indica cu\xE1ntas horas adicionales.");
-    const r = cleanText9(reason, 500);
-    if (!r) throw new HttpError(400, "Escribe el motivo de la extensi\xF3n.");
-    return withTransaction(async (conn) => {
-      const [rows] = await conn.query("SELECT * FROM driver_restrictions WHERE id = ? FOR UPDATE", [restrictionId]);
-      const row = rows[0];
-      if (!row) throw new HttpError(404, "Restricci\xF3n no encontrada.");
-      if (row.lifted_at || new Date(row.ends_at).getTime() <= Date.now()) throw new HttpError(400, "Esta restricci\xF3n ya no est\xE1 activa.");
-      if (row.extended) throw new HttpError(409, "Esta restricci\xF3n ya tuvo su \xFAnica extensi\xF3n posible.");
-      const totalHours = (new Date(row.ends_at).getTime() - new Date(row.starts_at).getTime()) / 36e5;
-      const cappedExtra = Math.min(extra, MAX_TOTAL_HOURS - totalHours);
-      if (cappedExtra <= 0) throw new HttpError(400, `No se puede extender: el tope total es de ${MAX_TOTAL_HOURS}h desde el inicio.`);
-      await conn.execute(
-        `UPDATE driver_restrictions SET ends_at = ends_at + INTERVAL ? HOUR, extended = 1, extended_by = ?, extension_reason = ?, extended_at = NOW(3) WHERE id = ?`,
-        [cappedExtra, supervisorId, r, restrictionId]
-      );
-      await conn.execute(`UPDATE driver_profiles SET suspended_until = suspended_until + INTERVAL ? HOUR WHERE user_id = ?`, [cappedExtra, row.driver_id]);
-      await adminAudit4(conn, supervisorId, "DRIVER_RESTRICTION_EXTENDED", restrictionId, { extraHours: cappedExtra, reason: r });
-      const [r2] = await conn.query("SELECT * FROM driver_restrictions WHERE id = ?", [restrictionId]);
-      return toRestrictionView(r2[0]);
-    });
-  }
-  static async liftRestriction(restrictionId, adminId) {
-    return withTransaction(async (conn) => {
-      const [rows] = await conn.query("SELECT * FROM driver_restrictions WHERE id = ? FOR UPDATE", [restrictionId]);
-      const row = rows[0];
-      if (!row) throw new HttpError(404, "Restricci\xF3n no encontrada.");
-      if (row.lifted_at) throw new HttpError(409, "Esta restricci\xF3n ya estaba levantada.");
-      await conn.execute(`UPDATE driver_restrictions SET lifted_by = ?, lifted_at = NOW(3), ends_at = NOW(3) WHERE id = ?`, [adminId, restrictionId]);
-      await conn.execute(`UPDATE driver_profiles SET suspended_until = NULL WHERE user_id = ? AND suspended_until > NOW(3)`, [row.driver_id]);
-      await adminAudit4(conn, adminId, "DRIVER_RESTRICTION_LIFTED", restrictionId, { driverId: row.driver_id });
-      const [r2] = await conn.query("SELECT * FROM driver_restrictions WHERE id = ?", [restrictionId]);
-      return toRestrictionView(r2[0]);
-    });
-  }
-  static async listRestrictions(driverId) {
-    const [rows] = await getPool().query(
-      "SELECT * FROM driver_restrictions WHERE driver_id = ? ORDER BY created_at DESC",
-      [driverId]
-    );
-    return rows.map(toRestrictionView);
-  }
-  /**
-   * Reportes "el conductor me pidió cancelar" (SOS pasajero en TAXI, Fase 2) y
-   * puntos de conducta actuales (100 - 20 por cada reporte, piso 0).
-   */
-  static async pressuredCancelReports(driverId) {
-    const pool2 = getPool();
-    const [prof] = await pool2.query("SELECT conduct_points FROM driver_profiles WHERE user_id = ?", [driverId]);
-    const [rows] = await pool2.query(
-      "SELECT id, ride_id, reported_by, created_at FROM driver_pressured_cancel_reports WHERE driver_id = ? ORDER BY created_at DESC",
-      [driverId]
-    );
-    return {
-      conductPoints: prof[0] ? Number(prof[0].conduct_points) : 100,
-      reports: rows.map((r) => ({
-        id: String(r.id),
-        rideId: r.ride_id ? String(r.ride_id) : null,
-        reportedBy: String(r.reported_by),
-        createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at)
-      }))
-    };
-  }
-  /** Suspensión por falta grave confirmada (distinta de la restricción temporal: no expira sola). */
-  static async suspend(driverId, adminId, reason) {
-    const r = cleanText9(reason, 500);
-    if (!r) throw new HttpError(400, "Escribe el motivo de la suspensi\xF3n.");
-    const pool2 = getPool();
-    const [res] = await pool2.execute(`UPDATE driver_profiles SET status = 'SUSPENDED' WHERE user_id = ?`, [driverId]);
-    if (res.affectedRows === 0) throw new HttpError(404, "Motorizado no encontrado.");
-    await pool2.execute(
-      "INSERT INTO audit_logs (actor_id, actor_role, action, target_type, target_id, details) VALUES (?, ?, ?, ?, ?, ?)",
-      [adminId, "ADMIN", "DRIVER_SUSPENDED", "driver_safety", driverId, JSON.stringify({ reason: r })]
-    );
-  }
-  static async liftSuspension(driverId, adminId) {
-    const pool2 = getPool();
-    const [res] = await pool2.execute(`UPDATE driver_profiles SET status = 'APPROVED' WHERE user_id = ? AND status = 'SUSPENDED'`, [driverId]);
-    if (res.affectedRows === 0) throw new HttpError(409, "Este motorizado no est\xE1 suspendido.");
-    await pool2.execute(
-      "INSERT INTO audit_logs (actor_id, actor_role, action, target_type, target_id, details) VALUES (?, ?, ?, ?, ?, ?)",
-      [adminId, "ADMIN", "DRIVER_SUSPENSION_LIFTED", "driver_safety", driverId, JSON.stringify({})]
-    );
-  }
-  /** Expulsión definitiva — distinta de la suspensión: bloquea la cuenta entera (login incluido), no solo el despacho. */
-  static async expel(driverId, adminId, reason) {
-    const r = cleanText9(reason, 500);
-    if (!r) throw new HttpError(400, "Escribe el motivo de la expulsi\xF3n.");
-    const pool2 = getPool();
-    const [res] = await pool2.execute(`UPDATE users SET is_blocked = 1 WHERE id = ?`, [driverId]);
-    if (res.affectedRows === 0) throw new HttpError(404, "Usuario no encontrado.");
-    await pool2.execute(
-      "INSERT INTO audit_logs (actor_id, actor_role, action, target_type, target_id, details) VALUES (?, ?, ?, ?, ?, ?)",
-      [adminId, "ADMIN", "DRIVER_EXPELLED", "driver_safety", driverId, JSON.stringify({ reason: r })]
-    );
-  }
-};
-
-// server/routes/driver-safety.routes.ts
 var router14 = (0, import_express14.Router)();
 var uid11 = (req) => req.session?.sub || "";
 var handle13 = (fn, okStatus = 200) => async (req, res) => {
@@ -7366,9 +7865,9 @@ var taxi_routes_default = router15;
 
 // server/routes/entrepreneur.routes.ts
 var import_express16 = require("express");
-var import_fs6 = __toESM(require("fs"), 1);
-var import_path7 = __toESM(require("path"), 1);
-var import_crypto18 = __toESM(require("crypto"), 1);
+var import_fs7 = __toESM(require("fs"), 1);
+var import_path8 = __toESM(require("path"), 1);
+var import_crypto20 = __toESM(require("crypto"), 1);
 var import_multer3 = __toESM(require("multer"), 1);
 var router16 = (0, import_express16.Router)();
 var uid13 = (req) => req.session?.sub || "";
@@ -7387,13 +7886,13 @@ var EXT_BY_MIME3 = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "web
 var upload3 = (0, import_multer3.default)({
   storage: import_multer3.default.diskStorage({
     destination: (req, _file, cb) => {
-      const dir = import_path7.default.join(UPLOAD_ROOT, uid13(req));
-      import_fs6.default.mkdirSync(dir, { recursive: true });
+      const dir = import_path8.default.join(UPLOAD_ROOT, uid13(req));
+      import_fs7.default.mkdirSync(dir, { recursive: true });
       cb(null, dir);
     },
     filename: (_req, file, cb) => {
       const ext = EXT_BY_MIME3[file.mimetype] || "bin";
-      cb(null, `qr_${import_crypto18.default.randomBytes(4).toString("hex")}.${ext}`);
+      cb(null, `qr_${import_crypto20.default.randomBytes(4).toString("hex")}.${ext}`);
     }
   }),
   limits: { fileSize: 3 * 1024 * 1024, files: 1 },
@@ -7442,13 +7941,13 @@ var entrepreneur_routes_default = router16;
 
 // server/routes/zenith-route.routes.ts
 var import_express17 = require("express");
-var import_fs7 = __toESM(require("fs"), 1);
-var import_path8 = __toESM(require("path"), 1);
-var import_crypto20 = __toESM(require("crypto"), 1);
+var import_fs8 = __toESM(require("fs"), 1);
+var import_path9 = __toESM(require("path"), 1);
+var import_crypto22 = __toESM(require("crypto"), 1);
 var import_multer4 = __toESM(require("multer"), 1);
 
 // server/services/zenith-route.service.ts
-var import_crypto19 = __toESM(require("crypto"), 1);
+var import_crypto21 = __toESM(require("crypto"), 1);
 var KM_PER_DEG_LAT4 = 111.32;
 var BASE_PRICE = 5;
 var BASE_KM_INCLUDED = 2;
@@ -7622,7 +8121,7 @@ var ZenithRouteService = class _ZenithRouteService {
     const totalKm = round2(routeTotalKm(input.pickup, input.dropoffs));
     const commissionRate = 0.1;
     const driverNet = round2(quotedPrice * (1 - commissionRate));
-    const routeId = import_crypto19.default.randomUUID();
+    const routeId = import_crypto21.default.randomUUID();
     const notices = [];
     const result = await withTransaction(async (conn) => {
       const [active] = await conn.query(
@@ -7882,19 +8381,19 @@ var handle16 = (fn, okStatus = 200) => async (req, res) => {
     res.status(500).json({ success: false, message: "Error del servidor. Intenta de nuevo." });
   }
 };
-var EVIDENCE_ROOT = import_path8.default.join(process.cwd(), "uploads", "zenith-route-evidence");
+var EVIDENCE_ROOT = import_path9.default.join(process.cwd(), "uploads", "zenith-route-evidence");
 var ALLOWED_MIME4 = /* @__PURE__ */ new Set(["image/jpeg", "image/png", "image/webp"]);
 var EXT_BY_MIME4 = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
 var upload4 = (0, import_multer4.default)({
   storage: import_multer4.default.diskStorage({
     destination: (req, _file, cb) => {
-      const dir = import_path8.default.join(EVIDENCE_ROOT, req.params.id);
-      import_fs7.default.mkdirSync(dir, { recursive: true });
+      const dir = import_path9.default.join(EVIDENCE_ROOT, req.params.id);
+      import_fs8.default.mkdirSync(dir, { recursive: true });
       cb(null, dir);
     },
     filename: (_req, file, cb) => {
       const ext = EXT_BY_MIME4[file.mimetype] || "bin";
-      cb(null, `evidencia_${import_crypto20.default.randomBytes(4).toString("hex")}.${ext}`);
+      cb(null, `evidencia_${import_crypto22.default.randomBytes(4).toString("hex")}.${ext}`);
     }
   }),
   limits: { fileSize: 3 * 1024 * 1024, files: 1 },
@@ -8004,38 +8503,141 @@ router19.post("/redeem", handle18(async (req) => {
 router19.get("/mine", handle18(async (req) => ({ redemptions: await DriverRewardsService.listMyRedemptions(uid16(req)) })));
 var driver_rewards_routes_default = router19;
 
-// server/routes/index.ts
+// server/routes/identity.routes.ts
+var import_express20 = require("express");
+var import_fs9 = __toESM(require("fs"), 1);
+var import_path10 = __toESM(require("path"), 1);
+var import_crypto23 = __toESM(require("crypto"), 1);
+var import_multer5 = __toESM(require("multer"), 1);
+var import_express_rate_limit4 = __toESM(require("express-rate-limit"), 1);
 var router20 = (0, import_express20.Router)();
-router20.use("/auth", auth_routes_default);
-router20.use("/rides", ride_routes_default);
-router20.use("/rides", ride_evidence_routes_default);
-router20.use("/rides", destination_change_routes_default);
-router20.use("/rides", dispute_routes_default);
-router20.use("/wallet", wallet_routes_default);
-router20.use("/topups", topup_routes_default);
-router20.use("/pricing", pricing_routes_default);
-router20.use("/geo", geo_routes_default);
-router20.use("/restaurants", restaurants_routes_default);
-router20.use("/admin", admin_routes_default);
-router20.use("/driver", driver_documents_routes_default);
-router20.use("/driver-safety", driver_safety_routes_default);
-router20.use("/push", push_routes_default);
-router20.use("/taxi", taxi_routes_default);
-router20.use("/entrepreneur", entrepreneur_routes_default);
-router20.use("/zenith-route", zenith_route_routes_default);
-router20.use("/tips", tip_routes_default);
-router20.use("/driver-rewards", driver_rewards_routes_default);
-var routes_default = router20;
+var uid17 = (req) => req.session?.sub || "";
+var handle19 = (fn) => async (req, res) => {
+  try {
+    const data = await fn(req);
+    res.json({ success: true, ...data && typeof data === "object" ? data : {} });
+  } catch (err) {
+    if (err instanceof HttpError || err instanceof AuthError) return res.status(err.statusCode).json({ success: false, message: err.message });
+    console.error("[IDENTITY] Error inesperado:", err instanceof Error ? err.message : "desconocido");
+    res.status(500).json({ success: false, message: "Error del servidor. Intenta de nuevo." });
+  }
+};
+var codeLimiter = (0, import_express_rate_limit4.default)({
+  windowMs: 15 * 60 * 1e3,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: "Demasiados intentos. Espera unos minutos." }
+});
+var FIELDS = {
+  dniFront: "DNI_FRONT",
+  dniBack: "DNI_BACK",
+  selfieDni: "SELFIE_DNI",
+  plate: "PLATE"
+};
+var ALLOWED_MIME5 = /* @__PURE__ */ new Set(["image/jpeg", "image/png", "image/webp"]);
+var EXT_BY_MIME5 = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
+var upload5 = (0, import_multer5.default)({
+  storage: import_multer5.default.diskStorage({
+    destination: (req, _file, cb) => {
+      const dir = import_path10.default.join(IDENTITY_UPLOAD_ROOT, uid17(req));
+      import_fs9.default.mkdirSync(dir, { recursive: true, mode: 448 });
+      cb(null, dir);
+    },
+    // Nombre aleatorio: no revela el DNI ni el tipo de foto en el disco.
+    filename: (_req, file, cb) => cb(null, `${import_crypto23.default.randomBytes(12).toString("hex")}.${EXT_BY_MIME5[file.mimetype] || "bin"}`)
+  }),
+  limits: { fileSize: 6 * 1024 * 1024, files: 4 },
+  fileFilter: (_req, file, cb) => {
+    if (!FIELDS[file.fieldname]) return cb(new Error("Foto no reconocida."));
+    if (!ALLOWED_MIME5.has(file.mimetype)) return cb(new Error("Solo se aceptan fotos JPG, PNG o WEBP."));
+    cb(null, true);
+  }
+});
+router20.use(requireSession);
+router20.get("/status", handle19(async (req) => ({ identity: await getIdentity(uid17(req)) })));
+router20.post("/phone/start", codeLimiter, handle19(async (req) => {
+  await startPhoneVerification(uid17(req), normalizePhone(req.body?.phone));
+  return { message: "Te enviamos un c\xF3digo por WhatsApp." };
+}));
+router20.post("/phone/verify", codeLimiter, handle19(async (req) => ({
+  identity: await completeDniAndPhone(uid17(req), req.body?.dni, normalizePhone(req.body?.phone), req.body?.code)
+})));
+router20.post(
+  "/photos",
+  (req, res, next) => upload5.fields(Object.keys(FIELDS).map((name) => ({ name, maxCount: 1 })))(req, res, (err) => {
+    if (err) return res.status(400).json({ success: false, message: err instanceof Error ? err.message : "No se pudo subir la foto." });
+    next();
+  }),
+  handle19(async (req) => {
+    const files = req.files || {};
+    const userId = uid17(req);
+    const byKind = {};
+    for (const [field, kind] of Object.entries(FIELDS)) {
+      const f = files[field]?.[0];
+      if (f) byKind[kind] = `${userId}/${f.filename}`;
+    }
+    return { identity: await saveIdentityPhotos(userId, byKind) };
+  })
+);
+router20.get("/admin/list", requireAppRole(["admin"]), handle19(async (req) => ({
+  items: await listIdentityForAdmin(req.query.status)
+})));
+router20.get("/admin/:userId/photo/:kind", requireAppRole(["admin"]), async (req, res) => {
+  try {
+    const full = await resolveIdentityPhoto(req.params.userId, req.params.kind);
+    res.setHeader("Cache-Control", "no-store");
+    res.sendFile(full);
+  } catch (err) {
+    if (err instanceof HttpError) return res.status(err.statusCode).json({ success: false, message: err.message });
+    res.status(500).json({ success: false, message: "Error del servidor. Intenta de nuevo." });
+  }
+});
+router20.post("/admin/:userId/review", requireAppRole(["admin"]), handle19(async (req) => {
+  await reviewIdentity(req.params.userId, uid17(req), req.body?.approve, req.body?.reason);
+  return {};
+}));
+router20.post("/admin/:userId/ban", requireAppRole(["admin"]), handle19(async (req) => {
+  const reason = typeof req.body?.reason === "string" ? req.body.reason.trim() : "";
+  if (reason.length < 5) throw new HttpError(400, "Escribe el motivo del bloqueo.");
+  await withTransaction((conn) => banUser(conn, req.params.userId, reason, uid17(req)));
+  return {};
+}));
+var identity_routes_default = router20;
+
+// server/routes/index.ts
+var router21 = (0, import_express21.Router)();
+router21.use("/auth", auth_routes_default);
+router21.use("/rides", ride_routes_default);
+router21.use("/rides", ride_evidence_routes_default);
+router21.use("/rides", destination_change_routes_default);
+router21.use("/rides", dispute_routes_default);
+router21.use("/wallet", wallet_routes_default);
+router21.use("/topups", topup_routes_default);
+router21.use("/pricing", pricing_routes_default);
+router21.use("/geo", geo_routes_default);
+router21.use("/restaurants", restaurants_routes_default);
+router21.use("/admin", admin_routes_default);
+router21.use("/driver", driver_documents_routes_default);
+router21.use("/driver-safety", driver_safety_routes_default);
+router21.use("/push", push_routes_default);
+router21.use("/taxi", taxi_routes_default);
+router21.use("/entrepreneur", entrepreneur_routes_default);
+router21.use("/zenith-route", zenith_route_routes_default);
+router21.use("/tips", tip_routes_default);
+router21.use("/driver-rewards", driver_rewards_routes_default);
+router21.use("/identity", identity_routes_default);
+var routes_default = router21;
 
 // server/app.ts
 var createApp = () => {
-  const app = (0, import_express21.default)();
+  const app = (0, import_express22.default)();
   app.set("trust proxy", 1);
   app.use(requestContext);
-  app.use(import_express21.default.json({ limit: "1mb" }));
-  app.use(import_express21.default.urlencoded({ extended: true, limit: "1mb" }));
+  app.use(import_express22.default.json({ limit: "1mb" }));
+  app.use(import_express22.default.urlencoded({ extended: true, limit: "1mb" }));
   configureSecurity(app);
-  const api = (0, import_express21.Router)();
+  const api = (0, import_express22.Router)();
   api.get("/api/health", (req, res) => {
     res.json({ status: "ok", message: "Z\xE9nith Enterprise Backend Running" });
   });
@@ -8244,13 +8846,13 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = import_path9.default.join(process.cwd(), "dist");
-    app.use(import_express22.default.static(distPath));
+    const distPath = import_path11.default.join(process.cwd(), "dist");
+    app.use(import_express23.default.static(distPath));
     app.get("*", (req, res) => {
       if (req.path.includes("/api/")) {
         return res.status(404).json({ success: false, message: "Ruta no encontrada." });
       }
-      res.sendFile(import_path9.default.join(distPath, "index.html"));
+      res.sendFile(import_path11.default.join(distPath, "index.html"));
     });
   }
   if (process.env.DB_NAME) DispatchService.startSweeper();
