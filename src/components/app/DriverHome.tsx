@@ -11,7 +11,7 @@ import { useRealtime, useRealtimeConnected, usePolling } from '../../api/hooks';
 import { currentFix, watchFix, navUrl, distanceMeters, Fix } from '../../api/gps';
 import { speak } from '../../api/voice';
 import { ACTIVE_RIDE_STATUSES, ApiOffer, ApiRide, ApiUser, ApiDrivingRoute } from '../../api/types';
-import { Card, PrimaryButton, GhostButton, ErrorText, Row, PlaceLine, soles, STATUS_LABEL, PAYMENT_LABEL } from './ui';
+import { Card, PrimaryButton, GhostButton, ErrorText, Row, PlaceLine, soles, STATUS_LABEL, PAYMENT_LABEL, Avatar, askCancelReason } from './ui';
 import ZenithMap from './ZenithMap';
 import RideChatSos from './RideChatSos';
 import WaitTimer from './WaitTimer';
@@ -304,8 +304,11 @@ export default function DriverHome({ user }: { user: ApiUser }) {
 
   const cancel = () => ride && act(async () => {
     if (!window.confirm('¿Cancelar este pedido? Puede contar como penalidad.')) return;
-    await RidesApi.cancel(ride.id, 'Cancelado por el motorizado');
+    const reason = askCancelReason('Cancelado por el motorizado');
+    if (reason === null) return;
+    const r = await RidesApi.cancel(ride.id, reason);
     setRide(null);
+    if (r.cancelWarning) window.alert(r.cancelWarning);
   });
 
   const noShow = () => ride && act(async () => {
@@ -368,7 +371,9 @@ export default function DriverHome({ user }: { user: ApiUser }) {
           <PlaceLine tag="Recojo" address={ride.origin.address} />
           <PlaceLine tag="Entrega" address={ride.destination.address} />
           <Row label="Cobrar" value={`${soles(ride.price)} · ${PAYMENT_LABEL[ride.paymentMethod] || ride.paymentMethod}`} />
-          {ride.passengerName && <Row label="Cliente" value={ride.passengerName} />}
+          {ride.passengerName && (
+            <Row label="Cliente" value={<span className="inline-flex items-center gap-2"><Avatar name={ride.passengerName} size={24} />{ride.passengerName}</span>} />
+          )}
           {ride.delivery?.description && <Row label="Paquete" value={ride.delivery.description} />}
           {ride.delivery?.receptorName && (
             <Row

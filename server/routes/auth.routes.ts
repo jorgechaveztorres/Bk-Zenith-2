@@ -3,8 +3,10 @@ import rateLimit from 'express-rate-limit';
 import {
   AuthError, startRegistration, completeRegistration, login, refreshSession,
   logout, startPasswordReset, completePasswordReset, getUserById, switchRole,
-  setEmergencyContactPhone,
+  setEmergencyContactPhone, startPhoneRegistration, completePhoneRegistration,
+  startPhonePasswordReset, completePhonePasswordReset,
 } from '../services/auth.service';
+import { HttpError } from '../services/http-error';
 import { requireSession, SessionRequest } from '../middlewares/session.middleware';
 
 const router = Router();
@@ -26,7 +28,7 @@ const handle = (fn: (req: Request) => Promise<unknown>) => async (req: Request, 
     const data = await fn(req);
     res.json({ success: true, ...(data && typeof data === 'object' ? data : {}) });
   } catch (err) {
-    if (err instanceof AuthError) {
+    if (err instanceof AuthError || err instanceof HttpError) {
       return res.status(err.statusCode).json({ success: false, message: err.message });
     }
     console.error('[AUTH] Error inesperado:', err);
@@ -50,9 +52,26 @@ router.post('/register/verify', handle((req) => completeRegistration({
   deviceInfo: device(req),
 })));
 
-// Entrar con correo + clave
-router.post('/login', handle((req) => login({
+// Registro con DNI + celular verificado por WhatsApp (migración 031)
+router.post('/register/phone/start', handle(async (req) => {
+  await startPhoneRegistration(req.body?.phone);
+  return { message: 'Te enviamos un código por WhatsApp.' };
+}));
+
+router.post('/register/phone/verify', handle((req) => completePhoneRegistration({
+  dni: req.body?.dni,
+  phone: req.body?.phone,
+  code: req.body?.code,
+  fullName: req.body?.fullName,
+  password: req.body?.password,
+  role: req.body?.role,
   email: req.body?.email,
+  deviceInfo: device(req),
+})));
+
+// Entrar con celular + clave (o correo + clave en cuentas antiguas)
+router.post('/login', handle((req) => login({
+  identifier: req.body?.phone ?? req.body?.identifier ?? req.body?.email,
   password: req.body?.password,
   deviceInfo: device(req),
 })));
@@ -64,7 +83,20 @@ router.post('/logout', handle(async (req) => {
   return {};
 }));
 
-// Olvidé mi clave (2 pasos)
+// Olvidé mi clave por WhatsApp (2 pasos)
+router.post('/password/phone/forgot', handle(async (req) => {
+  await startPhonePasswordReset(req.body?.phone);
+  return { message: 'Si el celular está registrado, te llegará un código por WhatsApp.' };
+}));
+
+router.post('/password/phone/reset', handle((req) => completePhonePasswordReset({
+  phone: req.body?.phone,
+  code: req.body?.code,
+  newPassword: req.body?.newPassword,
+  deviceInfo: device(req),
+})));
+
+// Olvidé mi clave por correo (solo cuentas antiguas, 2 pasos)
 router.post('/password/forgot', handle(async (req) => {
   await startPasswordReset(req.body?.email);
   return { message: 'Si el correo está registrado, te llegará un código.' };

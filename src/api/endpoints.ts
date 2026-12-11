@@ -2,7 +2,7 @@
  * ZÉNITH — Llamadas a la API, agrupadas por tema.
  * Rutas del servidor: server/routes/auth.routes.ts, ride.routes.ts, pricing.routes.ts.
  */
-import { api, apiUpload, saveSession, clearSession, getRefreshToken, updateSessionUser } from './http';
+import { api, apiUpload, saveSession, clearSession, getRefreshToken, updateSessionUser, fetchProtectedImageUrl } from './http';
 import type {
   ApiSession, ApiUser, AppRole, ApiRide, ApiQuote, ApiOffer, DeliveryDetails, Place,
   ApiRestaurant, ApiMenuItem, ApiDriverApplication, ApiUserAccount, ApiChatThread, ApiLiveDriver, DriverReviewStatus,
@@ -22,29 +22,44 @@ import type {
   ApiReputation, ApiTip, TipCustody,
   ApiDriverReward, ApiDriverRewardRedemption,
   GeoPoint, ApiDrivingRoute, ApiRoutePreview, PlaceSuggestion,
+  ApiIdentity, ApiIdentityReviewItem, IdentityDocKind,
 } from './types';
 
 export const MIN_PASSWORD = 6;
 
 // ---------------------------------------------------------------- Cuenta
 export const AuthApi = {
-  /** Paso 1 del registro: manda el código por correo. */
-  startRegistration: (email: string) =>
-    api<{ message: string }>('POST', '/auth/register/start', { email }, { auth: false }),
+  /** Registro, paso 1: manda el código de 4 dígitos por WhatsApp al celular. */
+  startPhoneRegistration: (phone: string) =>
+    api<{ message: string }>('POST', '/auth/register/phone/start', { phone }, { auth: false }),
 
-  /** Paso 2: código + datos -> crea la cuenta y deja la sesión iniciada. El celular es opcional. */
-  async completeRegistration(input: { email: string; code: string; password: string; fullName: string; role: AppRole; phone?: string }) {
-    const s = await api<ApiSession>('POST', '/auth/register/verify', input, { auth: false });
+  /** Registro, paso 2: DNI + celular + código + nombre + clave (correo opcional) -> crea la cuenta y entra. */
+  async completePhoneRegistration(input: {
+    dni: string; phone: string; code: string; fullName: string; password: string; role: AppRole; email?: string;
+  }) {
+    const s = await api<ApiSession>('POST', '/auth/register/phone/verify', input, { auth: false });
     saveSession(s);
     return s.user;
   },
 
-  async login(email: string, password: string) {
-    const s = await api<ApiSession>('POST', '/auth/login', { email, password }, { auth: false });
+  /** Entrar con celular + clave (o correo + clave en cuentas antiguas). Sin código. */
+  async login(identifier: string, password: string) {
+    const s = await api<ApiSession>('POST', '/auth/login', { identifier, password }, { auth: false });
     saveSession(s);
     return s.user;
   },
 
+  /** Olvidé mi clave: código por WhatsApp al celular. */
+  startPhonePasswordReset: (phone: string) =>
+    api<{ message: string }>('POST', '/auth/password/phone/forgot', { phone }, { auth: false }),
+
+  async completePhonePasswordReset(phone: string, code: string, newPassword: string) {
+    const s = await api<ApiSession>('POST', '/auth/password/phone/reset', { phone, code, newPassword }, { auth: false });
+    saveSession(s);
+    return s.user;
+  },
+
+  /** Cuentas antiguas sin celular verificado: recuperar clave por correo. */
   startPasswordReset: (email: string) =>
     api<{ message: string }>('POST', '/auth/password/forgot', { email }, { auth: false }),
 
@@ -670,4 +685,35 @@ export const GeoApi = {
     )).route,
   /** Key pública del mapa de Google; null = usar el mapa gratis. */
   mapConfig: () => api<{ googleMapsKey: string | null }>('GET', '/geo/map-config'),
+};
+
+// ---------------------------------------------------------------- Verificación de identidad (migración 031)
+export type IdentityPhotoField = 'dniFront' | 'dniBack' | 'selfieDni' | 'plate';
+export const PHOTO_FIELD_BY_KIND: Record<IdentityDocKind, IdentityPhotoField> = {
+  DNI_FRONT: 'dniFront',
+  DNI_BACK: 'dniBack',
+  SELFIE_DNI: 'selfieDni',
+  PLATE: 'plate',
+};
+
+export const IdentityApi = {
+  status: async () => (await api<{ identity: ApiIdentity }>('GET', '/identity/status')).identity,
+  /** Cuentas antiguas: código por WhatsApp para verificar el celular. */
+  startPhone: (phone: string) => api<{ message: string }>('POST', '/identity/phone/start', { phone }),
+  verifyPhone: async (dni: string, phone: string, code: string) =>
+    (await api<{ identity: ApiIdentity }>('POST', '/identity/phone/verify', { dni, phone, code })).identity,
+  uploadPhotos: async (photos: Partial<Record<IdentityPhotoField, File>>) => {
+    const form = new FormData();
+    for (const [field, file] of Object.entries(photos)) if (file) form.append(field, file);
+    return (await apiUpload<{ identity: ApiIdentity }>('/identity/photos', form)).identity;
+  },
+  // Solo admin
+  adminList: async (status: string) =>
+    (await api<{ items: ApiIdentityReviewItem[] }>('GET', `/identity/admin/list?status=${encodeURIComponent(status)}`)).items,
+  adminPhotoUrl: (userId: string, kind: IdentityDocKind) =>
+    fetchProtectedImageUrl(`/identity/admin/${encodeURIComponent(userId)}/photo/${kind}`),
+  adminReview: (userId: string, approve: boolean, reason?: string) =>
+    api<Record<string, never>>('POST', `/identity/admin/${encodeURIComponent(userId)}/review`, { approve, reason }),
+  adminBan: (userId: string, reason: string) =>
+    api<Record<string, never>>('POST', `/identity/admin/${encodeURIComponent(userId)}/ban`, { reason }),
 };

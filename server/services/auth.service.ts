@@ -6,13 +6,17 @@ import jwt from 'jsonwebtoken';
 import type { RowDataPacket, ResultSetHeader } from 'mysql2/promise';
 import { getPool, withTransaction } from '../config/mysql';
 import { getEmailSender } from './email.service';
+import { consumeWhatsappCode, sendWhatsappCode } from './whatsapp.service';
+import { assertDniAvailable, assertPhoneAvailable, normalizeDni } from './identity.service';
 
 /**
- * LOGIN ZÉNITH (opción correo, sin costo de SMS):
- *  - Registro: correo -> código por email -> crea cuenta con clave.
- *  - Día a día: correo + clave (sin envío, sin costo).
- *  - Olvidó la clave: correo -> código por email -> clave nueva.
- *  El celular queda como dato opcional de contacto (Yape/Plin, pedidos), no como login.
+ * LOGIN ZÉNITH (migración 031):
+ *  - Registro: DNI + celular + nombre + clave (correo opcional). El celular se verifica
+ *    una sola vez con un código por WhatsApp.
+ *  - Día a día: celular + clave (gratis, sin código). Las cuentas antiguas pueden
+ *    seguir entrando con correo + clave.
+ *  - Olvidó la clave: celular -> código por WhatsApp -> clave nueva. (Cuentas antiguas
+ *    sin celular verificado: siguen pudiendo recuperar por correo.)
  */
 
 export type AppRole = 'passenger' | 'driver';
@@ -99,7 +103,7 @@ const validateRole = (r: unknown): AppRole => {
 interface UserRow extends RowDataPacket {
   id: string;
   full_name: string;
-  email: string;
+  email: string | null;
   phone: string | null;
   password_hash: string | null;
   role: AppRole;
@@ -108,17 +112,24 @@ interface UserRow extends RowDataPacket {
   email_verified: number;
   kyc_status: string;
   emergency_contact_phone: string | null;
+  phone_verified: number;
+  identity_status: string;
+  dni: string | null;
 }
 
 export interface PublicUser {
   id: string;
   fullName: string;
-  email: string;
+  email: string | null;
   phone: string | null;
   role: AppRole;
   isAdmin: boolean;
   kycStatus: string;
   emergencyContactPhone: string | null;
+  phoneVerified: boolean;
+  /** INCOMPLETE | SUBMITTED | APPROVED | REJECTED (verificación de identidad, migración 031). */
+  identityStatus: string;
+  hasDni: boolean;
 }
 
 const toPublic = (u: UserRow): PublicUser => ({
@@ -130,9 +141,13 @@ const toPublic = (u: UserRow): PublicUser => ({
   isAdmin: u.is_admin === 1,
   kycStatus: u.kyc_status,
   emergencyContactPhone: u.emergency_contact_phone ?? null,
+  phoneVerified: Number(u.phone_verified) === 1,
+  identityStatus: String(u.identity_status || 'INCOMPLETE'),
+  hasDni: Boolean(u.dni),
 });
 
-const USER_FIELDS = 'id, full_name, email, phone, password_hash, role, is_admin, is_blocked, email_verified, kyc_status, emergency_contact_phone';
+const USER_FIELDS =
+  'id, full_name, email, phone, password_hash, role, is_admin, is_blocked, email_verified, kyc_status, emergency_contact_phone, phone_verified, identity_status, dni';
 
 export interface Session {
   accessToken: string;
@@ -245,37 +260,52 @@ const findByEmail = async (
   return rows[0];
 };
 
-// ---------------------------------------------------------------- Casos de uso
-
-/** Paso 1 del registro: manda el código por correo. */
-export const startRegistration = async (rawEmail: unknown): Promise<void> => {
-  const email = normalizeEmail(rawEmail);
-  const existing = await findByEmail(getPool(), email);
-  if (existing) throw new AuthError(409, 'Este correo ya tiene cuenta. Entra con tu clave.');
-  await issueOtp(email, 'VERIFY_EMAIL');
+const findByPhone = async (
+  exec: Pick<import('mysql2/promise').Pool, 'query'>,
+  phone: string,
+  lock = false
+): Promise<UserRow | undefined> => {
+  const [rows] = await exec.query<UserRow[]>(
+    `SELECT ${USER_FIELDS} FROM users WHERE phone = ? LIMIT 1${lock ? ' FOR UPDATE' : ''}`,
+    [phone]
+  );
+  return rows[0];
 };
 
-/** Paso 2 del registro: código correcto -> crea la cuenta y entra. El celular es opcional (solo contacto). */
-export const completeRegistration = async (input: {
-  email: unknown; code: unknown; password: unknown; fullName: unknown; role: unknown; phone?: unknown; deviceInfo?: string;
+// ---------------------------------------------------------------- Registro con DNI + celular (WhatsApp)
+
+/** Paso 1: celular libre -> manda el código por WhatsApp. */
+export const startPhoneRegistration = async (rawPhone: unknown): Promise<void> => {
+  const phone = normalizePhone(rawPhone);
+  await assertPhoneAvailable(getPool(), phone);
+  await sendWhatsappCode(phone, 'REGISTER');
+};
+
+/** Paso 2: DNI + celular + código + nombre + clave (correo opcional) -> crea la cuenta y entra. */
+export const completePhoneRegistration = async (input: {
+  dni: unknown; phone: unknown; code: unknown; fullName: unknown; password: unknown; role: unknown; email?: unknown; deviceInfo?: string;
 }): Promise<Session> => {
-  const email = normalizeEmail(input.email);
-  const password = validatePassword(input.password);
+  const dni = normalizeDni(input.dni);
+  const phone = normalizePhone(input.phone);
   const fullName = validateName(input.fullName);
+  const password = validatePassword(input.password);
   const role = validateRole(input.role);
-  const phone = input.phone ? normalizePhone(input.phone) : null;
+  const email = typeof input.email === 'string' && input.email.trim() ? normalizeEmail(input.email) : null;
   const passwordHash = await bcrypt.hash(password, 10);
 
   return withTransaction(async (conn) => {
-    await consumeOtp(conn, email, 'VERIFY_EMAIL', input.code);
-    if (await findByEmail(conn, email, true)) throw new AuthError(409, 'Este correo ya tiene cuenta.');
+    await assertDniAvailable(conn, dni);
+    await assertPhoneAvailable(conn, phone);
+    if (email && (await findByEmail(conn, email, true))) throw new AuthError(409, 'Este correo ya tiene cuenta.');
+    await consumeWhatsappCode(conn, phone, 'REGISTER', input.code);
 
     const id = crypto.randomUUID();
     const roleLabel = role === 'driver' ? 'MOTORIZADO' : 'CLIENTE';
     await conn.execute(
-      `INSERT INTO users (id, full_name, email, phone, password_hash, role, roles_enabled, active_role, email_verified)
-       VALUES (?, ?, ?, ?, ?, ?, JSON_ARRAY(?), ?, 1)`,
-      [id, fullName, email, phone, passwordHash, role, roleLabel, roleLabel]
+      `INSERT INTO users (id, full_name, email, phone, dni, password_hash, role, roles_enabled, active_role,
+                          email_verified, phone_verified, phone_verified_at, identity_status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, JSON_ARRAY(?), ?, 0, 1, NOW(3), 'INCOMPLETE')`,
+      [id, fullName, email, phone, dni, passwordHash, role, roleLabel, roleLabel]
     );
     if (role === 'driver') {
       await conn.execute('INSERT INTO driver_profiles (user_id) VALUES (?)', [id]);
@@ -285,19 +315,74 @@ export const completeRegistration = async (input: {
       `INSERT INTO audit_logs (actor_id, actor_role, action, target_type, target_id) VALUES (?, ?, 'USER_REGISTERED', 'user', ?)`,
       [id, role, id]
     );
-    const user = await findByEmail(conn, email);
+    const user = await findByPhone(conn, phone);
     if (!user) throw new AuthError(500, 'No se pudo crear la cuenta.');
     return createSession(conn, user, input.deviceInfo);
   });
 };
 
-/** Entrar con correo + clave. Mensaje igual si falla el correo o la clave (no revela si existe). */
-export const login = async (input: { email: unknown; password: unknown; deviceInfo?: string }): Promise<Session> => {
-  const email = normalizeEmail(input.email);
+/** Olvidé mi clave por WhatsApp, paso 1. Responde igual exista o no la cuenta. */
+export const startPhonePasswordReset = async (rawPhone: unknown): Promise<void> => {
+  const phone = normalizePhone(rawPhone);
+  const user = await findByPhone(getPool(), phone);
+  if (!user || user.is_blocked === 1 || Number(user.phone_verified) !== 1) return;
+  await sendWhatsappCode(phone, 'RESET_PASSWORD');
+};
+
+/** Olvidé mi clave por WhatsApp, paso 2: código + clave nueva. Cierra las demás sesiones. */
+export const completePhonePasswordReset = async (input: {
+  phone: unknown; code: unknown; newPassword: unknown; deviceInfo?: string;
+}): Promise<Session> => {
+  const phone = normalizePhone(input.phone);
+  const password = validatePassword(input.newPassword);
+  const passwordHash = await bcrypt.hash(password, 10);
+
+  return withTransaction(async (conn) => {
+    const user = await findByPhone(conn, phone, true);
+    if (!user || user.is_blocked === 1 || Number(user.phone_verified) !== 1) throw new AuthError(400, 'Código incorrecto.');
+    await consumeWhatsappCode(conn, phone, 'RESET_PASSWORD', input.code);
+    await conn.execute<ResultSetHeader>('UPDATE users SET password_hash = ? WHERE id = ?', [passwordHash, user.id]);
+    await conn.execute('UPDATE refresh_tokens SET revoked_at = NOW(3) WHERE user_id = ? AND revoked_at IS NULL', [user.id]);
+    await conn.execute(
+      `INSERT INTO audit_logs (actor_id, actor_role, action, target_type, target_id) VALUES (?, ?, 'PASSWORD_RESET', 'user', ?)`,
+      [user.id, user.role, user.id]
+    );
+    return createSession(conn, user, input.deviceInfo);
+  });
+};
+
+// ---------------------------------------------------------------- Casos de uso
+
+/**
+ * Registro antiguo por correo: DESACTIVADO desde la migración 031 (ahora es con DNI +
+ * celular verificado por WhatsApp). Se deja para que una app vieja reciba un mensaje claro.
+ */
+export const startRegistration = async (rawEmail: unknown): Promise<void> => {
+  void rawEmail;
+  throw new AuthError(410, 'Ahora te registras con tu DNI y tu celular. Actualiza la app.');
+};
+
+/** Paso 2 del registro antiguo: también desactivado (ver startRegistration). */
+export const completeRegistration = async (input: {
+  email: unknown; code: unknown; password: unknown; fullName: unknown; role: unknown; phone?: unknown; deviceInfo?: string;
+}): Promise<Session> => {
+  void input;
+  throw new AuthError(410, 'Ahora te registras con tu DNI y tu celular. Actualiza la app.');
+};
+
+/**
+ * Entrar con celular + clave (o correo + clave en cuentas antiguas). Mensaje igual si
+ * falla el usuario o la clave (no revela si existe).
+ */
+export const login = async (input: { identifier: unknown; password: unknown; deviceInfo?: string }): Promise<Session> => {
+  const raw = typeof input.identifier === 'string' ? input.identifier.trim() : '';
+  if (!raw) throw new AuthError(400, 'Escribe tu celular.');
   if (typeof input.password !== 'string') throw new AuthError(400, 'Escribe tu clave.');
-  const user = await findByEmail(getPool(), email);
+  const user = raw.includes('@')
+    ? await findByEmail(getPool(), normalizeEmail(raw))
+    : await findByPhone(getPool(), normalizePhone(raw));
   const ok = user?.password_hash ? await bcrypt.compare(input.password, user.password_hash) : false;
-  if (!user || !ok) throw new AuthError(401, 'Correo o clave incorrectos.');
+  if (!user || !ok) throw new AuthError(401, 'Celular o clave incorrectos.');
   if (user.is_blocked === 1) throw new AuthError(403, 'Tu cuenta está bloqueada. Escribe a soporte.');
   return createSession(null, user, input.deviceInfo);
 };

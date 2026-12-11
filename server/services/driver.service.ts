@@ -2,6 +2,7 @@
  * ZÉNITH — MOTORIZADO EN LÍNEA (MySQL)
  * Conectarse/desconectarse, enviar GPS y ver la oferta que le toca.
  */
+import { assertDriverIdentity } from './identity.service';
 import type { RowDataPacket } from 'mysql2/promise';
 import { getPool, withTransaction } from '../config/mysql';
 import { DispatchService } from './dispatch.service';
@@ -68,6 +69,7 @@ export class DriverService {
       if (wantsOnline) {
         if (p.is_blocked) throw new HttpError(403, 'Tu cuenta está bloqueada.');
         if (p.status !== 'APPROVED') throw new HttpError(403, 'Tus documentos aún no están aprobados.');
+        await assertDriverIdentity(conn, driverId);
         if (Number(p.suspended)) throw new HttpError(403, 'Tu cuenta está suspendida temporalmente.');
         if (await WalletService.isBlockedByDebt(conn, driverId)) {
           throw new HttpError(403, 'Tienes una deuda de comisión pendiente. Recarga por Yape para seguir conectado.');

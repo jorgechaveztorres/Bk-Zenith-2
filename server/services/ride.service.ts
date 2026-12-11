@@ -7,6 +7,8 @@
  *   En cualquier punto antes de terminar: CANCELLED. Sin aceptación a tiempo: EXPIRED.
  */
 import crypto from 'crypto';
+import { assertCanOrder } from './identity.service';
+import { recordCancellation, applyClientCancelPolicy, applyDriverCancelPolicy } from './cancellation-policy.service';
 import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { getPool, withTransaction } from '../config/mysql';
 import { verifyQuoteSignature, ServerQuoteResult, getGeodesicDistance } from './pricing.service';
@@ -123,7 +125,11 @@ export interface RideView {
   passengerName: string | null;
   driverId: string | null;
   driverName: string | null;
+  /** Siempre null fuera del admin: el cliente solo ve nombre y placa del motorizado (Ley 29733). */
   driverPhone: string | null;
+  driverPlate: string | null;
+  /** Aviso tras cancelar (alerta o bloqueo por cancelaciones). Solo en la respuesta de cancelar. */
+  cancelWarning?: string | null;
   origin: { address: string; lat: number; lng: number };
   destination: { address: string; lat: number; lng: number };
   driverLocation: { lat: number; lng: number } | null;
@@ -178,7 +184,8 @@ export const toRideView = (r: RowDataPacket): RideView => {
     passengerName: r.passenger_name ?? null,
     driverId: r.driver_id ?? null,
     driverName: r.driver_name ?? null,
-    driverPhone: r.driver_phone ?? null,
+    driverPhone: null,
+    driverPlate: r.driver_plate ?? null,
     origin: { address: String(r.origin_address), lat: toNum(r.origin_lat), lng: toNum(r.origin_lng) },
     destination: { address: String(r.destination_address), lat: toNum(r.destination_lat), lng: toNum(r.destination_lng) },
     driverLocation: r.driver_lat !== null && r.driver_lat !== undefined ? { lat: toNum(r.driver_lat), lng: toNum(r.driver_lng) } : null,
@@ -300,6 +307,7 @@ export class RideService {
       if (user.blocked_until && new Date(user.blocked_until).getTime() > Date.now()) {
         throw new HttpError(403, 'Tu cuenta está bloqueada temporalmente por cancelaciones repetidas. Intenta más tarde o contacta a soporte.');
       }
+      await assertCanOrder(conn, input.passengerId);
       if (Number(user.pending_debt) > 0) {
         throw new HttpError(403, `Tienes una deuda pendiente de S/ ${Number(user.pending_debt).toFixed(2)} por un pedido anterior no pagado. Contacta a soporte para resolverla.`);
       }
@@ -443,7 +451,8 @@ export class RideService {
       if (ride.status !== 'SEARCHING_DRIVER') throw new HttpError(409, 'El pedido ya no está disponible.');
 
       const [drv] = await conn.query<RowDataPacket[]>(
-        `SELECT d.status, u.full_name, u.phone, d.lat, d.lng FROM drivers_online d JOIN users u ON u.id = d.driver_id
+        `SELECT d.status, u.full_name, u.phone, d.lat, d.lng, p.vehicle_plate FROM drivers_online d JOIN users u ON u.id = d.driver_id
+         LEFT JOIN driver_profiles p ON p.user_id = d.driver_id
          WHERE d.driver_id = ? FOR UPDATE`, [driverId]
       );
       const d = drv[0];
@@ -452,9 +461,9 @@ export class RideService {
       await conn.execute(`UPDATE assignments SET status = 'ACCEPTED', responded_at = NOW(3) WHERE id = ?`, [assignmentId]);
       await conn.execute(
         `UPDATE rides SET status = 'DRIVER_ASSIGNED', solicitude_status = 'ASSIGNED', transit_status = 'TO_PICKUP',
-           driver_id = ?, driver_name = ?, driver_phone = ?, driver_lat = ?, driver_lng = ?, accepted_at = NOW(3)
+           driver_id = ?, driver_name = ?, driver_phone = ?, driver_plate = ?, driver_lat = ?, driver_lng = ?, accepted_at = NOW(3)
          WHERE id = ?`,
-        [driverId, d.full_name, d.phone, d.lat, d.lng, ride.id]
+        [driverId, d.full_name, d.phone, d.vehicle_plate ?? null, d.lat, d.lng, ride.id]
       );
       await conn.execute(`UPDATE drivers_online SET status = 'BUSY', current_ride_id = ? WHERE driver_id = ?`, [ride.id, driverId]);
       await conn.execute(
@@ -646,32 +655,13 @@ export class RideService {
     return { fee: 0, reason: 'GRACE' };
   }
 
-  /**
-   * Suma una cancelación con costo al contador diario del cliente, y escala su
-   * reputación/bloqueo (migración 027). Solo se llama cuando la cancelación SÍ tuvo costo
-   * (nunca por las de gracia): esas no cuentan como falta.
-   */
-  private static async applyPassengerFault(conn: PoolConnection, passengerId: string): Promise<void> {
-    const [rows] = await conn.query<RowDataPacket[]>(
-      'SELECT cancel_count_today, last_cancel_date FROM users WHERE id = ? FOR UPDATE', [passengerId]
-    );
-    const row = rows[0];
-    const today = new Date().toISOString().slice(0, 10);
-    const lastDate = row?.last_cancel_date ? new Date(row.last_cancel_date).toISOString().slice(0, 10) : null;
-    const newCount = lastDate === today ? Number(row.cancel_count_today) + 1 : 1;
-    const reputation = newCount >= 3 ? 'TIRANO' : newCount === 2 ? 'REGULAR' : 'BUENO';
-    const blockedUntil = newCount >= 3 ? new Date(Date.now() + 24 * 3_600_000) : null;
-    await conn.execute(
-      `UPDATE users SET cancel_count_today = ?, last_cancel_date = CURDATE(), passenger_reputation = ?, blocked_until = ? WHERE id = ?`,
-      [newCount, reputation, blockedUntil, passengerId]
-    );
-  }
-
   /** Cancelar: el cliente o el motorizado asignado, antes de que termine. */
   static async cancelRide(rideId: string, userId: string, reason?: string): Promise<RideView> {
     const offerClosed: PendingNotice[] = [];
+    let cancelWarning: string | null = null;
     const view = await withTransaction(async (conn) => {
       offerClosed.length = 0;
+      cancelWarning = null;
       const ride = await lockRide(conn, rideId);
       const isPassenger = ride.passenger_id === userId;
       const isDriver = ride.driver_id === userId;
@@ -706,14 +696,21 @@ export class RideService {
           `INSERT INTO client_cancellation_log (id, passenger_id, ride_id, fee, reason) VALUES (?, ?, ?, ?, ?)`,
           [crypto.randomUUID(), userId, rideId, fee, feeReason]
         );
-        await RideService.applyPassengerFault(conn, userId);
       }
+      // Migración 031: TODA cancelación queda registrada y cuenta para las reglas (con o sin penalidad).
+      await recordCancellation(conn, {
+        rideId, userId, actor: isPassenger ? 'SOLICITANTE' : 'MOTORIZADO',
+        statusBefore: String(ride.status), reason: cleanText(reason, 255) ?? null, fee,
+      });
+      cancelWarning = isPassenger
+        ? await applyClientCancelPolicy(conn, userId)
+        : await applyDriverCancelPolicy(conn, userId);
       await event(conn, rideId, isPassenger ? 'SOLICITANTE' : 'MOTORIZADO', userId, 'RIDE_CANCELLED');
       const [rows] = await conn.query<RowDataPacket[]>('SELECT * FROM rides WHERE id = ?', [rideId]);
       return toRideView(rows[0]);
     });
     notify([...rideNotices(view), ...offerClosed]);
-    return view;
+    return { ...view, cancelWarning };
   }
 
   /**
@@ -754,7 +751,12 @@ export class RideService {
         `INSERT INTO client_cancellation_log (id, passenger_id, ride_id, fee, reason) VALUES (?, ?, ?, ?, 'NO_SHOW')`,
         [crypto.randomUUID(), ride.passenger_id, rideId, fee]
       );
-      await RideService.applyPassengerFault(conn, String(ride.passenger_id));
+      // Cuenta como cancelación del cliente (migración 031).
+      await recordCancellation(conn, {
+        rideId, userId: String(ride.passenger_id), actor: 'SOLICITANTE',
+        statusBefore: String(ride.status), reason: 'Cliente no salió (marcado por el motorizado)', fee,
+      });
+      await applyClientCancelPolicy(conn, String(ride.passenger_id));
       await event(conn, rideId, 'MOTORIZADO', driverId, 'RIDE_CANCELLED', 'NO_SHOW');
       const [rows] = await conn.query<RowDataPacket[]>('SELECT * FROM rides WHERE id = ?', [rideId]);
       return toRideView(rows[0]);
@@ -968,7 +970,7 @@ export class RideService {
            paused_at = NOW(3), paused_reason = 'BREAKDOWN_TRANSFER',
            origin_lat = ?, origin_lng = ?, origin_address = 'Punto de trasbordo (avería del motorizado anterior)',
            transfer_base_km = ?, transfer_leg1_driver_id = ?, transfer_leg1_fare = ?,
-           driver_id = NULL, driver_name = NULL, driver_phone = NULL, accepted_at = NULL,
+           driver_id = NULL, driver_name = NULL, driver_phone = NULL, driver_plate = NULL, accepted_at = NULL,
            otp_code = ?, otp_hash = ?, otp_attempts = 0, otp_verified = 0,
            otp_expires_at = NOW(3) + INTERVAL ? MINUTE, search_expires_at = NOW(3) + INTERVAL ? SECOND
          WHERE id = ?`,

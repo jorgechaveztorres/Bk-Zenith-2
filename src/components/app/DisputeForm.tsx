@@ -12,8 +12,8 @@ import { PrimaryButton, GhostButton, ErrorText } from './ui';
 const CATEGORIES: { key: DisputeCategory; label: string }[] = [
   { key: 'COBRO', label: 'Cobro' },
   { key: 'SERVICIO', label: 'Servicio' },
-  { key: 'SEGURIDAD', label: 'Seguridad' },
-  { key: 'PRODUCTO', label: 'Producto' },
+  { key: 'SEGURIDAD', label: 'Robo / seguridad' },
+  { key: 'PRODUCTO', label: 'Producto incompleto' },
   { key: 'OTRO', label: 'Otro' },
 ];
 

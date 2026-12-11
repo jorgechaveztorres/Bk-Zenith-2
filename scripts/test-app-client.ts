@@ -64,6 +64,16 @@ const main = async () => {
 
   const inbox = new Map<string, string>();
   setEmailSender({ async send(to: string, _subject: string, text: string) { const m = text.match(/(\d{6})/); if (m) inbox.set(to, m[1]); } });
+  // Migración 031: registro con DNI + celular verificado por WhatsApp (código simulado).
+  const { setWhatsappSender } = await import('../server/services/whatsapp.service');
+  const waInbox = new Map<string, string>();
+  setWhatsappSender({ async sendCode(phone: string, code: string) { waInbox.set(phone, code); } });
+  const APP_PHONES = ['+51911200001', '+51911200002'];
+  /** Las fotos de verificación se marcan como subidas (la subida real la cubre test-identity-mysql). */
+  const seedIdentity = async (userId: string, kinds: string[]) => {
+    for (const k of kinds) await getPool().query('INSERT IGNORE INTO identity_documents (user_id, kind, file_path) VALUES (?, ?, ?)', [userId, k, `${userId}/prueba.jpg`]);
+    await getPool().query(`UPDATE users SET identity_status = 'SUBMITTED' WHERE id = ?`, [userId]);
+  };
   setRouteProvider(new MockRouteProvider({ distanceKm: 3.2, durationMinutes: 9 }));
   clearSettingsCache();
 
@@ -107,20 +117,26 @@ const main = async () => {
 
   try {
     console.log('\n1. Cuenta del cliente (módulos de la app)');
-    await AuthApi.startRegistration(EMAILS[0]);
-    check('correo de registro enviado', !!inbox.get(EMAILS[0]));
-    const me = await AuthApi.completeRegistration({ email: EMAILS[0], code: inbox.get(EMAILS[0]) || '', password: 'clave123', fullName: 'Cliente App', role: 'passenger' });
+    await AuthApi.startPhoneRegistration(APP_PHONES[0]);
+    check('código de registro enviado por WhatsApp', !!waInbox.get(APP_PHONES[0]));
+    const me = await AuthApi.completePhoneRegistration({
+      dni: '41200001', phone: APP_PHONES[0], email: EMAILS[0], code: waInbox.get(APP_PHONES[0]) || '',
+      password: 'clave123', fullName: 'Cliente App', role: 'passenger',
+    });
     check('registro deja sesión guardada', hasSession() && me.role === 'passenger' && store.size === 1);
+    await seedIdentity(me.id, ['DNI_FRONT', 'SELFIE_DNI']);
 
     await AuthApi.logout();
     check('logout borra la sesión', !hasSession() && store.size === 0);
 
     let wrong = '';
     try { await AuthApi.login(EMAILS[0], 'malaclave'); } catch (e) { wrong = e instanceof ApiError ? e.message : ''; }
-    check('clave errada da mensaje claro', wrong === 'Correo o clave incorrectos.', wrong);
+    check('clave errada da mensaje claro', wrong === 'Celular o clave incorrectos.', wrong);
 
     await AuthApi.login(EMAILS[0], 'clave123');
-    check('login con correo + clave', getSessionUser()?.fullName === 'Cliente App');
+    check('login con correo + clave (cuentas con correo)', getSessionUser()?.fullName === 'Cliente App');
+    await AuthApi.login('911200001', 'clave123');
+    check('login con celular + clave', getSessionUser()?.fullName === 'Cliente App');
 
     // Forzar token vencido: la app debe renovarlo sola.
     const oldRefresh = JSON.parse([...store.values()][0] || '{}').refreshToken;
@@ -142,10 +158,14 @@ const main = async () => {
     check('búsqueda corta rechazada', shortErr === 'Escribe al menos 3 letras.', shortErr);
 
     console.log('\n3. Motorizado listo');
-    await raw('POST', '/auth/register/start', undefined, { email: EMAILS[1] });
-    const dReg = await raw('POST', '/auth/register/verify', undefined, { email: EMAILS[1], code: inbox.get(EMAILS[1]), password: 'clave123', fullName: 'Moto App', role: 'driver' });
+    await raw('POST', '/auth/register/phone/start', undefined, { phone: APP_PHONES[1] });
+    const dReg = await raw('POST', '/auth/register/phone/verify', undefined, {
+      dni: '41200002', phone: APP_PHONES[1], email: EMAILS[1], code: waInbox.get(APP_PHONES[1]),
+      password: 'clave123', fullName: 'Moto App', role: 'driver',
+    });
     const dToken = String(dReg.body.accessToken);
     const dId = String((dReg.body.user as { id: string }).id);
+    await seedIdentity(dId, ['DNI_FRONT', 'DNI_BACK', 'SELFIE_DNI', 'PLATE']);
     await getPool().query(`UPDATE driver_profiles SET status = 'APPROVED' WHERE user_id = ?`, [dId]);
     const pres = await raw('POST', '/rides/driver/presence', dToken, { lat: -8.1150, lng: -79.0300, online: true });
     check('motorizado conectado', pres.body.status === 'AVAILABLE', pres.body);

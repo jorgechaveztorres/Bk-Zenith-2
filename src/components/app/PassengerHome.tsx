@@ -3,7 +3,7 @@
  * Recojo + entrega -> precio firmado por el servidor -> pedir -> seguir al motorizado.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Wifi, WifiOff, Phone, CheckCircle2, XCircle } from 'lucide-react';
+import { Wifi, WifiOff, CheckCircle2, XCircle } from 'lucide-react';
 import { RidesApi, PricingApi, GeoApi, EntrepreneurApi } from '../../api/endpoints';
 import { errorMessage } from '../../api/http';
 import { useRealtime, useRealtimeConnected, usePolling } from '../../api/hooks';
@@ -12,7 +12,7 @@ import AddressPicker from './AddressPicker';
 import ZenithMap from './ZenithMap';
 import FoodOrder from './FoodOrder';
 import TaxiOrder from './TaxiOrder';
-import { Card, PrimaryButton, GhostButton, ErrorText, Row, PlaceLine, soles, STATUS_LABEL, PAYMENT_LABEL, PaymentMethodIcon } from './ui';
+import { Card, PrimaryButton, GhostButton, ErrorText, Row, PlaceLine, soles, STATUS_LABEL, PAYMENT_LABEL, PaymentMethodIcon, Avatar, askCancelReason } from './ui';
 import TipScreen from './TipScreen';
 import RideChatSos from './RideChatSos';
 import WaitTimer from './WaitTimer';
@@ -160,9 +160,12 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
       else if (ride.status === 'DRIVER_ASSIGNED' || ride.status === 'DRIVER_ARRIVING') warning = 'Tu motorizado ya va en camino. Si cancelas ahora, pagas S/ 3.00 para él. ¿Continuar?';
     }
     if (!window.confirm(warning)) return;
-    const r = await RidesApi.cancel(ride.id, 'Cancelado por el cliente');
+    const reason = askCancelReason('Cancelado por el cliente');
+    if (reason === null) return;
+    const r = await RidesApi.cancel(ride.id, reason);
     setRide(null);
     setFinished(r);
+    if (r.cancelWarning) window.alert(r.cancelWarning);
   });
 
   const requestCx = () => ride && act(async () => {
@@ -285,9 +288,12 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
           {ride.driverName && (
             <Row
               label="Conductor"
-              value={ride.driverPhone
-                ? <a href={`tel:${ride.driverPhone}`} className="inline-flex items-center gap-1 text-primary underline"><Phone size={12} />{ride.driverName}</a>
-                : ride.driverName}
+              value={(
+                <span className="inline-flex items-center gap-2">
+                  <Avatar name={ride.driverName} size={24} />
+                  {ride.driverName}{ride.driverPlate ? ` · Placa ${ride.driverPlate}` : ''}
+                </span>
+              )}
             />
           )}
           {ride.food ? (

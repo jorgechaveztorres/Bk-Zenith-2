@@ -8,12 +8,46 @@ export type AppRole = 'passenger' | 'driver';
 export interface ApiUser {
   id: string;
   fullName: string;
-  email: string;
+  email: string | null;
   phone: string | null;
   role: AppRole;
   isAdmin: boolean;
   kycStatus: string;
   emergencyContactPhone: string | null;
+  /** Migración 031: celular verificado por WhatsApp, estado de la verificación y si ya tiene DNI. */
+  phoneVerified: boolean;
+  identityStatus: IdentityStatus;
+  hasDni: boolean;
+}
+
+export type IdentityStatus = 'INCOMPLETE' | 'SUBMITTED' | 'APPROVED' | 'REJECTED';
+export type IdentityDocKind = 'DNI_FRONT' | 'DNI_BACK' | 'SELFIE_DNI' | 'PLATE';
+
+/** Estado de mi verificación (DNI y celular enmascarados). */
+export interface ApiIdentity {
+  role: string;
+  dniMasked: string | null;
+  hasDni: boolean;
+  phoneMasked: string | null;
+  phoneVerified: boolean;
+  requiredDocs: IdentityDocKind[];
+  uploadedDocs: IdentityDocKind[];
+  status: IdentityStatus;
+  rejectionReason: string | null;
+  complete: boolean;
+}
+
+/** Fila del panel admin de verificaciones (aquí sí van DNI y celular completos). */
+export interface ApiIdentityReviewItem {
+  userId: string;
+  fullName: string;
+  role: string;
+  dni: string | null;
+  phone: string | null;
+  phoneVerified: boolean;
+  status: IdentityStatus;
+  uploadedDocs: IdentityDocKind[];
+  submittedAt: string | null;
 }
 
 export interface ApiSession {
@@ -363,7 +397,11 @@ export interface ApiRide {
   passengerName: string | null;
   driverId: string | null;
   driverName: string | null;
+  /** Siempre null para el cliente (solo ve nombre y placa del motorizado). */
   driverPhone: string | null;
+  driverPlate: string | null;
+  /** Aviso tras cancelar: alerta o bloqueo por cancelaciones. */
+  cancelWarning?: string | null;
   origin: Place;
   destination: Place;
   driverLocation: GeoPoint | null;

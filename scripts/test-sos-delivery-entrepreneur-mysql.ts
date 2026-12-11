@@ -8,6 +8,7 @@
  * Uso: npx tsx --env-file=.env scripts/test-sos-delivery-entrepreneur-mysql.ts
  */
 import type { AddressInfo } from 'net';
+import { registerVerified } from './lib/verified-register';
 import fs from 'fs';
 import { createApp } from '../server/app';
 import { setEmailSender } from '../server/services/email.service';
@@ -96,8 +97,7 @@ const main = async () => {
     return { status: r.status, json: (await r.json()) as J };
   };
   const register = async (email: string, phone: string, name: string, role: 'CLIENTE' | 'MOTORIZADO') => {
-    await call('POST', '/auth/register/start', undefined, { email });
-    const r = await call('POST', '/auth/register/verify', undefined, { email, phone, code: inbox.get(email), password: 'clave123', fullName: name, role });
+    const r = await registerVerified(call, email, phone, name, role);
     return { token: String(r.json.accessToken), id: String(r.json.user?.id) };
   };
   const quote = async (token: string) => (await call('POST', '/pricing/quote', token, {

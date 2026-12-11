@@ -18,6 +18,7 @@ import entrepreneurRoutes from './entrepreneur.routes';
 import zenithRouteRoutes from './zenith-route.routes';
 import tipRoutes from './tip.routes';
 import driverRewardsRoutes from './driver-rewards.routes';
+import identityRoutes from './identity.routes';
 
 const router = Router();
 
@@ -40,5 +41,6 @@ router.use('/entrepreneur', entrepreneurRoutes);
 router.use('/zenith-route', zenithRouteRoutes);
 router.use('/tips', tipRoutes);
 router.use('/driver-rewards', driverRewardsRoutes);
+router.use('/identity', identityRoutes);
 
 export default router;

@@ -24,6 +24,7 @@ import MyRoutes from './components/app/MyRoutes';
 import AccountStatusOverlay from './components/app/AccountStatusOverlay';
 import DriverSafety from './components/app/DriverSafety';
 import MyDisputes from './components/app/MyDisputes';
+import IdentitySetup from './components/app/IdentitySetup';
 import { enablePushNotifications, disablePushNotifications } from './push';
 
 type View = 'home' | 'restaurant' | 'admin' | 'wallet' | 'documents' | 'history' | 'rewards' | 'tips' | 'reputation' | 'entrepreneur' | 'routes' | 'safety' | 'disputes';
@@ -84,6 +85,10 @@ export default function App() {
   }
 
   const isDriver = user?.role === 'driver';
+  // Migración 031: sin identidad verificada (DNI + celular + fotos) no se usa la app. El admin no pasa por aquí.
+  const needsIdentity = Boolean(user && !user.isAdmin && (
+    !user.hasDni || !user.phoneVerified || user.identityStatus === 'INCOMPLETE' || user.identityStatus === 'REJECTED'
+  ));
 
   const handleSwitchRole = async () => {
     if (!user || switchingRole) return;
@@ -245,6 +250,8 @@ export default function App() {
           >
             {!user ? (
               <PhoneAuth onSignedIn={setUser} />
+            ) : needsIdentity ? (
+              <IdentitySetup onDone={() => setView('home')} />
             ) : view === 'history' ? (
               <OrderHistory isDriver={isDriver} />
             ) : view === 'restaurant' ? (
@@ -278,7 +285,7 @@ export default function App() {
         </AnimatePresence>
       </main>
 
-      {user && (
+      {user && !needsIdentity && (
         <nav
           aria-label="Navegación principal"
           className="fixed bottom-0 left-0 right-0 z-[1000] bg-surface-deep text-on-surface-deep border-t border-primary-soft"

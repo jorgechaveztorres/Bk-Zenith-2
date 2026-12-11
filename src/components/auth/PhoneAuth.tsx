@@ -1,24 +1,32 @@
 /**
- * ZÉNITH — Entrar con correo + clave.
- * El código de verificación (registro y recuperar clave) llega por correo, no por SMS.
+ * ZÉNITH — Entrar y registrarse (migración 031).
+ *  - Registro en una sola pantalla: DNI + celular + nombre (como sale en el DNI) + clave,
+ *    correo opcional. El celular se verifica una sola vez con un código por WhatsApp.
+ *  - Entrar: celular + clave, gratis y sin código. (Cuentas antiguas: también correo + clave.)
+ *  - Olvidé mi clave: código por WhatsApp y clave nueva.
  */
 import React, { useState } from 'react';
-import { Mail, Phone, Lock, User as UserIcon, Car, KeyRound, ArrowLeft, Loader2 } from 'lucide-react';
+import { Mail, Phone, Lock, User as UserIcon, Car, KeyRound, ArrowLeft, Loader2, IdCard, ShieldCheck } from 'lucide-react';
 import { AuthApi, MIN_PASSWORD } from '../../api/endpoints';
 import { errorMessage } from '../../api/http';
 import type { ApiUser, AppRole } from '../../api/types';
 
-type Mode = 'login' | 'register' | 'register-code' | 'forgot' | 'forgot-code';
+type Mode = 'login' | 'register' | 'forgot';
 
 interface Props {
   onSignedIn: (user: ApiUser) => void;
 }
 
+export const PRIVACY_TEXT =
+  'En ZÉNITH, motorizados y clientes están verificados con DNI + selfie. Sin verificación, no hay pedidos. ' +
+  'Tus datos están protegidos bajo la Ley 29733. Solo el administrador puede ver tu documento.';
+
 const onlyDigits = (v: string, max: number) => v.replace(/\D/g, '').slice(0, max);
 const validEmail = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
+const validPhone = (v: string) => /^9\d{8}$/.test(v);
 
 const inputCls =
-  'w-full bg-surface-warm border border-outline-warm focus:border-primary rounded-zn-md pl-11 pr-4 py-3.5 text-on-surface-warm placeholder:text-muted-light outline-none transition-colors';
+  'w-full bg-surface-warm border border-outline-warm focus:border-primary rounded-zn-md pl-11 pr-4 py-3.5 text-on-surface-warm placeholder:text-muted-light outline-none transition-colors disabled:opacity-60';
 
 function Field({ icon, ...props }: React.InputHTMLAttributes<HTMLInputElement> & { icon: React.ReactNode }) {
   return (
@@ -31,11 +39,14 @@ function Field({ icon, ...props }: React.InputHTMLAttributes<HTMLInputElement> &
 
 export default function PhoneAuth({ onSignedIn }: Props) {
   const [mode, setMode] = useState<Mode>('login');
-  const [email, setEmail] = useState('');
+  const [identifier, setIdentifier] = useState(''); // login: celular (o correo en cuentas antiguas)
   const [phone, setPhone] = useState('');
+  const [dni, setDni] = useState('');
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
-  const [fullName, setFullName] = useState('');
+  const [codeSent, setCodeSent] = useState(false);
   const [role, setRole] = useState<AppRole>('passenger');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -46,6 +57,7 @@ export default function PhoneAuth({ onSignedIn }: Props) {
     setError('');
     setInfo('');
     setCode('');
+    setCodeSent(false);
     setPassword('');
   };
 
@@ -61,65 +73,50 @@ export default function PhoneAuth({ onSignedIn }: Props) {
     }
   };
 
+  const sendCode = () => run(async () => {
+    const r = mode === 'register' ? await AuthApi.startPhoneRegistration(phone) : await AuthApi.startPhonePasswordReset(phone);
+    setCodeSent(true);
+    setInfo(r.message);
+  });
+
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (busy) return;
-    if (!validEmail(email)) {
-      setError('Escribe un correo válido.');
-      return;
-    }
-    if ((mode === 'register-code' || mode === 'forgot-code') && password.length < MIN_PASSWORD) {
-      setError(`La clave debe tener al menos ${MIN_PASSWORD} caracteres.`);
-      return;
-    }
-    if ((mode === 'register-code' || mode === 'forgot-code') && code.length < 4) {
-      setError('Escribe el código que llegó por correo.');
-      return;
+
+    if (mode === 'login') {
+      const id = identifier.includes('@') ? identifier.trim() : onlyDigits(identifier, 11);
+      if (!id.includes('@') && !validPhone(id.slice(-9))) return setError('Escribe tu celular de 9 dígitos.');
+      if (!password) return setError('Escribe tu clave.');
+      return run(async () => onSignedIn(await AuthApi.login(id, password)));
     }
 
-    switch (mode) {
-      case 'login':
-        return run(async () => onSignedIn(await AuthApi.login(email, password)));
-      case 'register':
-        return run(async () => {
-          const r = await AuthApi.startRegistration(email);
-          setMode('register-code');
-          setInfo(r.message);
-        });
-      case 'register-code':
-        if (fullName.trim().length < 3) {
-          setError('Escribe tu nombre completo.');
-          return;
-        }
-        return run(async () => onSignedIn(await AuthApi.completeRegistration({
-          email, code, password, fullName: fullName.trim(), role,
-          phone: phone ? phone : undefined,
-        })));
-      case 'forgot':
-        return run(async () => {
-          const r = await AuthApi.startPasswordReset(email);
-          setMode('forgot-code');
-          setInfo(r.message);
-        });
-      case 'forgot-code':
-        return run(async () => onSignedIn(await AuthApi.completePasswordReset(email, code, password)));
+    if (mode === 'register') {
+      if (!/^\d{8}$/.test(dni)) return setError('El DNI debe tener 8 dígitos.');
+      if (!validPhone(phone)) return setError('El celular debe tener 9 dígitos y empezar con 9.');
+      if (fullName.trim().length < 3) return setError('Escribe tu nombre como sale en tu DNI.');
+      if (password.length < MIN_PASSWORD) return setError(`La clave debe tener al menos ${MIN_PASSWORD} caracteres.`);
+      if (email && !validEmail(email)) return setError('El correo no es válido (o déjalo vacío).');
+      if (!codeSent) return void sendCode();
+      if (code.length !== 4) return setError('Escribe el código de 4 números que llegó por WhatsApp.');
+      return run(async () => onSignedIn(await AuthApi.completePhoneRegistration({
+        dni, phone, code, fullName: fullName.trim(), password, role, email: email.trim() || undefined,
+      })));
     }
+
+    // forgot
+    if (!validPhone(phone)) return setError('Escribe tu celular de 9 dígitos.');
+    if (!codeSent) return void sendCode();
+    if (code.length !== 4) return setError('Escribe el código de 4 números que llegó por WhatsApp.');
+    if (password.length < MIN_PASSWORD) return setError(`La clave debe tener al menos ${MIN_PASSWORD} caracteres.`);
+    return run(async () => onSignedIn(await AuthApi.completePhonePasswordReset(phone, code, password)));
   };
 
-  const title: Record<Mode, string> = {
-    login: 'Entrar',
-    register: 'Crear cuenta',
-    'register-code': 'Crear cuenta',
-    forgot: 'Recuperar clave',
-    'forgot-code': 'Nueva clave',
-  };
-  const cta: Record<Mode, string> = {
-    login: 'Entrar',
-    register: 'Enviarme el código por correo',
-    'register-code': 'Crear mi cuenta',
-    forgot: 'Enviarme el código por correo',
-    'forgot-code': 'Guardar clave y entrar',
-  };
+  const title: Record<Mode, string> = { login: 'Entrar', register: 'Crear cuenta', forgot: 'Recuperar clave' };
+  const cta = mode === 'login'
+    ? 'Entrar'
+    : !codeSent
+      ? 'Enviarme el código por WhatsApp'
+      : mode === 'register' ? 'Crear mi cuenta' : 'Guardar clave y entrar';
 
   return (
     <div className="max-w-md mx-auto">
@@ -139,47 +136,65 @@ export default function PhoneAuth({ onSignedIn }: Props) {
           <h2 className="text-xl font-bold text-on-surface">{title[mode]}</h2>
         </div>
 
-        <Field
-          icon={<Mail size={18} />}
-          type="email"
-          inputMode="email"
-          autoComplete="email"
-          placeholder="Correo"
-          value={email}
-          disabled={mode === 'register-code' || mode === 'forgot-code'}
-          onChange={(e) => setEmail(e.target.value.trim())}
-        />
-
-        {(mode === 'register-code' || mode === 'forgot-code') && (
+        {mode === 'login' && (
           <Field
-            icon={<KeyRound size={18} />}
+            icon={<Phone size={18} />}
             type="text"
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            placeholder="Código del correo"
-            value={code}
-            onChange={(e) => setCode(onlyDigits(e.target.value, 6))}
+            inputMode="tel"
+            autoComplete="username"
+            placeholder="Celular (9 dígitos)"
+            value={identifier}
+            onChange={(e) => setIdentifier(e.target.value.trim())}
           />
         )}
 
-        {mode === 'register-code' && (
+        {mode === 'register' && (
           <>
+            <Field
+              icon={<IdCard size={18} />}
+              type="text"
+              inputMode="numeric"
+              placeholder="DNI (8 dígitos)"
+              value={dni}
+              disabled={codeSent}
+              onChange={(e) => setDni(onlyDigits(e.target.value, 8))}
+            />
             <Field
               icon={<UserIcon size={18} />}
               type="text"
               autoComplete="name"
-              placeholder="Nombre completo"
+              placeholder="Nombre completo (como sale en tu DNI)"
               value={fullName}
+              disabled={codeSent}
               onChange={(e) => setFullName(e.target.value)}
             />
+          </>
+        )}
+
+        {mode !== 'login' && (
+          <Field
+            icon={<Phone size={18} />}
+            type="tel"
+            inputMode="numeric"
+            autoComplete="tel-national"
+            placeholder="Celular con WhatsApp (9 dígitos)"
+            value={phone}
+            disabled={codeSent}
+            onChange={(e) => setPhone(onlyDigits(e.target.value, 9))}
+          />
+        )}
+
+        {mode === 'register' && (
+          <>
             <Field
-              icon={<Phone size={18} />}
-              type="tel"
-              inputMode="numeric"
-              autoComplete="tel-national"
-              placeholder="Celular (opcional, 9 dígitos)"
-              value={phone}
-              onChange={(e) => setPhone(onlyDigits(e.target.value, 9))}
+              icon={<Mail size={18} />}
+              type="email"
+              inputMode="email"
+              autoComplete="email"
+              placeholder="Correo (opcional)"
+              value={email}
+              disabled={codeSent}
+              onChange={(e) => setEmail(e.target.value.trim())}
             />
             <div className="grid grid-cols-2 gap-3">
               {([
@@ -189,6 +204,7 @@ export default function PhoneAuth({ onSignedIn }: Props) {
                 <button
                   key={value}
                   type="button"
+                  disabled={codeSent}
                   onClick={() => setRole(value)}
                   className={`flex flex-col items-center gap-1 py-3 rounded-zn-md border text-xs uppercase font-bold transition-all ${
                     role === value ? 'bg-surface-warm border-primary text-primary' : 'bg-surface border-outline text-muted-light'
@@ -202,7 +218,7 @@ export default function PhoneAuth({ onSignedIn }: Props) {
           </>
         )}
 
-        {(mode === 'login' || mode === 'register-code' || mode === 'forgot-code') && (
+        {(mode === 'login' || mode === 'register' || codeSent) && (
           <Field
             icon={<Lock size={18} />}
             type="password"
@@ -213,16 +229,31 @@ export default function PhoneAuth({ onSignedIn }: Props) {
           />
         )}
 
+        {codeSent && (
+          <Field
+            icon={<KeyRound size={18} />}
+            type="text"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            placeholder="Código de WhatsApp (4 números)"
+            value={code}
+            onChange={(e) => setCode(onlyDigits(e.target.value, 4))}
+          />
+        )}
+
+        {mode === 'register' && (
+          <p className="flex gap-2 text-[11px] leading-snug text-muted-light">
+            <ShieldCheck size={16} className="shrink-0 text-primary" />
+            <span>{PRIVACY_TEXT}</span>
+          </p>
+        )}
+
         {info && <p className="text-xs text-primary">{info}</p>}
         {error && <p className="text-xs text-zenith-error">{error}</p>}
 
-        <button
-          type="submit"
-          disabled={busy}
-          className="zn-btn-primary w-full gap-2"
-        >
+        <button type="submit" disabled={busy} className="zn-btn-primary w-full gap-2">
           {busy && <Loader2 size={16} className="animate-spin" />}
-          {cta[mode]}
+          {cta}
         </button>
 
         {mode === 'login' && (
@@ -231,18 +262,15 @@ export default function PhoneAuth({ onSignedIn }: Props) {
             <button type="button" onClick={() => go('register')} className="text-primary hover:underline">Crear cuenta</button>
           </div>
         )}
-        {(mode === 'register-code' || mode === 'forgot-code') && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => run(async () => {
-              const r = mode === 'register-code' ? await AuthApi.startRegistration(email) : await AuthApi.startPasswordReset(email);
-              setInfo(r.message);
-            })}
-            className="w-full text-xs text-muted-light hover:text-on-surface pt-1"
-          >
-            Reenviar código
-          </button>
+        {codeSent && (
+          <div className="flex justify-between pt-1 text-xs">
+            <button type="button" disabled={busy} onClick={() => { setCodeSent(false); setCode(''); setInfo(''); }} className="text-muted-light hover:text-on-surface">
+              Corregir datos
+            </button>
+            <button type="button" disabled={busy} onClick={sendCode} className="text-muted-light hover:text-on-surface">
+              Reenviar código
+            </button>
+          </div>
         )}
       </form>
     </div>

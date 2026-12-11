@@ -15,6 +15,7 @@ import crypto from 'crypto';
 import type { RowDataPacket } from 'mysql2/promise';
 import { withTransaction, getPool } from '../config/mysql';
 import { HttpError } from './http-error';
+import { freezeDriverForClaim, FREEZING_DISPUTE_CATEGORIES } from './driver-safety.service';
 
 const APPEAL_WINDOW_HOURS = 48;
 type DisputeCategory = 'COBRO' | 'SERVICIO' | 'SEGURIDAD' | 'PRODUCTO' | 'OTRO';
@@ -117,6 +118,10 @@ export class DisputeService {
         'INSERT INTO operational_events (ride_id, actor_role, actor_id, action, result) VALUES (?, ?, ?, ?, ?)',
         [rideId, filerRole, userId, 'DISPUTE_FILED', 'OK']
       );
+      // Migración 031: reclamo del cliente por robo/seguridad o producto incompleto -> congela al motorizado.
+      if (isPassenger && r.driver_id && FREEZING_DISPUTE_CATEGORIES.includes(String(category))) {
+        await freezeDriverForClaim(conn, String(r.driver_id), 'DISPUTE', id, userId);
+      }
       const [r2] = await conn.query<RowDataPacket[]>('SELECT * FROM disputes WHERE id = ?', [id]);
       return toView(r2[0]);
     });

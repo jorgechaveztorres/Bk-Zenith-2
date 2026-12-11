@@ -101,6 +101,25 @@ const adminAudit = async (conn: PoolConnection, adminId: string, action: string,
   );
 };
 
+/**
+ * Migración 031: un reclamo del cliente por robo o producto incompleto CONGELA al
+ * motorizado (sale del despacho) hasta que el admin lo revise. Se levanta con
+ * "Levantar suspensión" del panel admin (liftSuspension).
+ */
+export const FREEZING_DISPUTE_CATEGORIES = ['PRODUCTO', 'SEGURIDAD'];
+export const FREEZING_INCIDENT_CATEGORIES = ['ALTERACION_PEDIDO', 'FRAUDE'];
+
+export const freezeDriverForClaim = async (
+  exec: Pick<PoolConnection, 'execute'>, driverId: string, source: 'DISPUTE' | 'INCIDENT', refId: string, reporterId: string,
+): Promise<void> => {
+  await exec.execute(`UPDATE driver_profiles SET status = 'SUSPENDED' WHERE user_id = ? AND status = 'APPROVED'`, [driverId]);
+  await exec.execute(`UPDATE drivers_online SET status = 'OFFLINE' WHERE driver_id = ? AND status = 'AVAILABLE'`, [driverId]);
+  await exec.execute(
+    'INSERT INTO audit_logs (actor_id, actor_role, action, target_type, target_id, details) VALUES (?, ?, ?, ?, ?, ?)',
+    [reporterId, 'SOLICITANTE', 'DRIVER_FROZEN_BY_CLAIM', 'driver_safety', driverId, JSON.stringify({ source, refId })]
+  );
+};
+
 export class DriverSafetyService {
   /** Denuncia formal. El cliente solo puede denunciar sobre un pedido suyo con ese motorizado. */
   static async fileIncident(
@@ -128,6 +147,9 @@ export class DriverSafetyService {
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
       [id, driverId, rideId ?? null, reporterId, reporterRole, category as string, desc]
     );
+    if (reporterRole === 'SOLICITANTE' && FREEZING_INCIDENT_CATEGORIES.includes(String(category))) {
+      await freezeDriverForClaim(pool, driverId, 'INCIDENT', id, reporterId);
+    }
     const [rows] = await pool.query<RowDataPacket[]>('SELECT * FROM driver_safety_incidents WHERE id = ?', [id]);
     return toIncidentView(rows[0]);
   }

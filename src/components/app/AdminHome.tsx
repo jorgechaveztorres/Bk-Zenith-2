@@ -23,6 +23,7 @@ import AdminSettings from './AdminSettings';
 import AdminRestaurants from './AdminRestaurants';
 import AdminFinance from './AdminFinance';
 import AdminAuditLog from './AdminAuditLog';
+import AdminIdentity from './AdminIdentity';
 
 /** Miniaturas de licencia/vehículo: solo pide las fotos si realmente existen. */
 function DriverPhotoThumbs({ driverId, hasLicense, hasVehicle }: { driverId: string; hasLicense: boolean; hasVehicle: boolean }) {
@@ -73,13 +74,14 @@ const TABS: { key: DriverReviewStatus; label: string }[] = [
 
 type SectionKey =
   | 'dashboard' | 'drivers' | 'users' | 'chats' | 'tracking' | 'rides' | 'settings' | 'restaurants' | 'finance' | 'auditlog'
-  | 'topups' | 'cancellations' | 'sos' | 'wait' | 'audit' | 'rewards';
+  | 'topups' | 'cancellations' | 'sos' | 'wait' | 'audit' | 'rewards' | 'identity';
 
 /** Solo para la barra lateral de escritorio (lg+); el grid de botones del celular no se toca. */
 const SIDEBAR_ITEMS: { key: SectionKey; label: string; icon?: React.ComponentType<{ size?: number }> }[] = [
   { key: 'dashboard', label: 'Resumen', icon: LayoutDashboard },
   { key: 'drivers', label: 'Motorizados' },
   { key: 'users', label: 'Usuarios', icon: Users },
+  { key: 'identity', label: 'Identidad', icon: ShieldCheck },
   { key: 'chats', label: 'Chats', icon: MessageSquare },
   { key: 'tracking', label: 'GPS', icon: Navigation },
   { key: 'rides', label: 'Pedidos', icon: History },
@@ -287,12 +289,19 @@ export default function AdminHome() {
         >
           <Star size={12} />Canjes
         </button>
+        <button
+          type="button"
+          onClick={() => setSection('identity')}
+          className={`py-2 rounded-zn-sm border flex items-center justify-center gap-1.5 ${section === 'identity' ? 'border-primary text-primary bg-surface' : 'border-outline text-on-primary/70'}`}
+        >
+          <ShieldCheck size={12} />Identidad
+        </button>
       </div>
 
       {section === 'dashboard' ? <AdminDashboard /> : section === 'rides' ? <AdminRides /> : section === 'settings' ? <AdminSettings /> : section === 'restaurants' ? <AdminRestaurants /> : section === 'finance' ? <AdminFinance /> : section === 'auditlog' ? <AdminAuditLog />
         : section === 'users' ? <AdminUsers /> : section === 'chats' ? <AdminChats /> : section === 'tracking' ? <AdminTracking /> : section === 'topups' ? <AdminTopups /> : section === 'cancellations' ? <AdminCancellations />
         : section === 'sos' ? <AdminSos /> : section === 'wait' ? <AdminWaitEscalations />
-        : section === 'audit' ? <AdminAudit /> : section === 'rewards' ? <AdminRewardRedemptions /> : (
+        : section === 'audit' ? <AdminAudit /> : section === 'rewards' ? <AdminRewardRedemptions /> : section === 'identity' ? <AdminIdentity /> : (
       <>
       <div className="grid grid-cols-5 gap-1 text-[9px] uppercase font-bold">
         {TABS.map((t) => (

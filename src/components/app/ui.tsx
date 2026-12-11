@@ -88,3 +88,32 @@ export function PlaceLine({ tag, address }: { tag: string; address: string }) {
     </div>
   );
 }
+
+const AVATAR_COLORS = ['#0E4A36', '#1D5BBF', '#7A3E9D', '#B5531C', '#2F7D6D', '#8A6D1F', '#A23B5A', '#3F5A8A'];
+
+/**
+ * Perfil público SIN rostro (Ley 29733): inicial del nombre sobre un color fijo por persona.
+ * Nunca se muestra la foto de nadie en la app.
+ */
+export function Avatar({ name, size = 32 }: { name: string | null | undefined; size?: number }) {
+  const clean = (name || '').trim();
+  const initial = clean ? clean[0].toUpperCase() : '?';
+  let hash = 0;
+  for (const ch of clean) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  return (
+    <span
+      className="inline-flex items-center justify-center rounded-full font-bold text-white shrink-0"
+      style={{ width: size, height: size, backgroundColor: AVATAR_COLORS[hash % AVATAR_COLORS.length], fontSize: size * 0.45 }}
+      aria-hidden="true"
+    >
+      {initial}
+    </span>
+  );
+}
+
+/** Pide el motivo de la cancelación (queda registrado). Devuelve null si la persona se arrepiente. */
+export const askCancelReason = (fallback: string): string | null => {
+  const r = window.prompt('¿Por qué cancelas? (queda registrado)', '');
+  if (r === null) return null;
+  return r.trim() || fallback;
+};

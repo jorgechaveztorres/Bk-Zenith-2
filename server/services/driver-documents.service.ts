@@ -11,6 +11,7 @@ import path from 'path';
 import type { RowDataPacket } from 'mysql2/promise';
 import { getPool } from '../config/mysql';
 import { HttpError } from './http-error';
+import { assertDriverIdentity } from './identity.service';
 
 export const UPLOAD_ROOT = path.join(process.cwd(), 'uploads', 'driver-docs');
 
@@ -160,6 +161,8 @@ export class DriverDocumentsService {
   }
 
   static async submit(driverId: string, input: SubmitDocumentsInput): Promise<DriverProfileView> {
+    // Migración 031: sin identidad verificada (DNI + celular + fotos privadas) no se envían documentos.
+    await assertDriverIdentity(getPool(), driverId);
     const vehicleCategory = typeof input.vehicleCategory === 'string' ? input.vehicleCategory.trim().toUpperCase() : '';
     if (!VALID_VEHICLE_CATEGORIES.has(vehicleCategory)) {
       throw new HttpError(400, 'Elige el tipo de vehículo: Moto o Auto.');
