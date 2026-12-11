@@ -101,11 +101,14 @@ export const setWhatsappSender = (s: WhatsappSender | null): void => {
 
 export const getWhatsappSender = (): WhatsappSender => {
   if (override) return override;
-  const token = process.env.WHATSAPP_TOKEN || '';
-  const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID || '';
-  const template = process.env.WHATSAPP_TEMPLATE_NAME || '';
+  // Se limpian espacios y saltos de línea: al pegar en cPanel es fácil dejar uno al final,
+  // y Meta trata "123 " como otro objeto (error 100/33).
+  const env = (k: string) => (process.env[k] || '').trim();
+  const token = env('WHATSAPP_TOKEN');
+  const phoneNumberId = env('WHATSAPP_PHONE_NUMBER_ID');
+  const template = env('WHATSAPP_TEMPLATE_NAME');
   if (token && phoneNumberId && template) {
-    return new CloudApiSender(token, phoneNumberId, template, process.env.WHATSAPP_TEMPLATE_LANG || 'es');
+    return new CloudApiSender(token, phoneNumberId, template, env('WHATSAPP_TEMPLATE_LANG') || 'es');
   }
   if (process.env.WHATSAPP_PROVIDER === 'console' && process.env.NODE_ENV !== 'production') return new ConsoleSender();
   throw new HttpError(503, 'La verificación por WhatsApp aún no está disponible. Intenta más tarde.');
