@@ -323,11 +323,12 @@ var ConsoleSender = class {
 var override = null;
 var getWhatsappSender = () => {
   if (override) return override;
-  const token = process.env.WHATSAPP_TOKEN || "";
-  const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID || "";
-  const template = process.env.WHATSAPP_TEMPLATE_NAME || "";
+  const env = (k) => (process.env[k] || "").trim();
+  const token = env("WHATSAPP_TOKEN");
+  const phoneNumberId = env("WHATSAPP_PHONE_NUMBER_ID");
+  const template = env("WHATSAPP_TEMPLATE_NAME");
   if (token && phoneNumberId && template) {
-    return new CloudApiSender(token, phoneNumberId, template, process.env.WHATSAPP_TEMPLATE_LANG || "es");
+    return new CloudApiSender(token, phoneNumberId, template, env("WHATSAPP_TEMPLATE_LANG") || "es");
   }
   if (process.env.WHATSAPP_PROVIDER === "console" && process.env.NODE_ENV !== "production") return new ConsoleSender();
   throw new HttpError(503, "La verificaci\xF3n por WhatsApp a\xFAn no est\xE1 disponible. Intenta m\xE1s tarde.");
