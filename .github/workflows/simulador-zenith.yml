@@ -68,7 +68,10 @@ jobs:
         continue-on-error: true
         env:
           SIM_OUT: sim-out
-        run: npx tsx scripts/sim/dia-normal.ts > sim-out-dia-normal.log 2>&1
+        run: |
+          code=0; npx tsx scripts/sim/dia-normal.ts > sim-out-dia-normal.log 2>&1 || code=$?
+          grep -E '^## |\[FAIL\]|\[OJO\]|^Resultado' sim-out-dia-normal.log | cut -c1-220
+          exit $code
 
       - name: Pruebas por módulo (informativas)
         continue-on-error: true
