@@ -640,10 +640,13 @@ const main = async () => {
     const e164 = `+51${vic.phone}`;
     await raw('10.98.0.1', 'POST', '/auth/password/phone/forgot', { phone: e164 });
     const realCode = inbox.get(e164) || '';
-    const wrong = (i: number) => String((Number(realCode || '0') + 1 + i) % 1_000_000).padStart(6, '0');
+    // Los códigos de WhatsApp tienen 4 números. La primera versión de esta escena mandaba 6 y el servidor los
+    // rechazaba por formato sin contarlos como intento: por eso parecía que el límite no existía (falsa alarma).
+    const len = realCode.length || 4;
+    const wrong = (i: number) => String((Number(realCode || '0') + 1 + i) % 10 ** len).padStart(len, '0');
     for (let i = 0; i < 6; i++) await raw(`10.98.1.${i + 1}`, 'POST', '/auth/password/phone/reset', { phone: e164, code: wrong(i), newPassword: 'hackeado123' });
     r = await raw('10.98.2.1', 'POST', '/auth/password/phone/reset', { phone: e164, code: realCode, newPassword: 'hackeado123' });
-    check('tras 6 códigos equivocados (máximo 5) el código de recuperación queda bloqueado', r.status !== 200, { status: r.status, msg: r.json.message, codigo_capturado: !!realCode });
+    check('tras 6 códigos equivocados (máximo 3) el código de recuperación queda bloqueado', r.status !== 200, { status: r.status, msg: r.json.message, codigo_capturado: !!realCode });
     if (r.status === 200) {
       note('Con 6 intentos fallidos el código seguía sirviendo: el contador de intentos no se guarda. Un atacante que cambia de IP puede probar códigos hasta acertar.');
       await raw('10.98.2.2', 'POST', '/auth/password/phone/forgot', { phone: e164 });
