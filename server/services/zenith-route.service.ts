@@ -186,9 +186,10 @@ export class ZenithRouteService {
     const offerSeconds = await getNumberSetting('offer_timeout_seconds', 15);
     const maxKm = await getNumberSetting('dispatch_max_km', 6);
     const freshSeconds = await getNumberSetting('driver_fresh_seconds', 120);
+    const debtLimit = await getNumberSetting('wallet_debt_limit', 2);
 
     const [routes] = await conn.query<RowDataPacket[]>(
-      'SELECT origin_lat, origin_lng, rejected_driver_ids FROM (SELECT id, requester_id, ' +
+      'SELECT requester_id, origin_lat, origin_lng, rejected_driver_ids FROM (SELECT id, requester_id, ' +
       '(SELECT lat FROM zenith_route_stops WHERE route_id = zenith_routes.id AND kind = "PICKUP" LIMIT 1) AS origin_lat, ' +
       '(SELECT lng FROM zenith_route_stops WHERE route_id = zenith_routes.id AND kind = "PICKUP" LIMIT 1) AS origin_lng, ' +
       'rejected_driver_ids FROM zenith_routes WHERE id = ?) t', [routeId]
@@ -213,12 +214,15 @@ export class ZenithRouteService {
          AND d.last_active > NOW(3) - INTERVAL ? SECOND
          AND d.lat BETWEEN ? AND ? AND d.lng BETWEEN ? AND ?
          AND d.driver_id NOT IN (?)
+         AND d.driver_id <> ?  -- nunca a quien pidió la ruta
+         -- igual que el despacho normal: con deuda sobre el límite no recibe ofertas
+         AND NOT EXISTS (SELECT 1 FROM wallets w WHERE w.driver_id = d.driver_id AND w.cash_debt > ?)
          AND NOT EXISTS (SELECT 1 FROM assignments a WHERE a.driver_id = d.driver_id AND a.status = 'OFFERED' AND a.expires_at > NOW(3))
          AND NOT EXISTS (SELECT 1 FROM zenith_routes zr WHERE zr.offered_driver_id = d.driver_id AND zr.status = 'OFFERED')
        HAVING km <= ?
        ORDER BY km ASC
        LIMIT 1`,
-      [lat, lat, lng, freshSeconds, lat - dLat, lat + dLat, lng - dLng, lng + dLng, exclusion, maxKm]
+      [lat, lat, lng, freshSeconds, lat - dLat, lat + dLat, lng - dLng, lng + dLng, exclusion, String(route.requester_id), debtLimit, maxKm]
     );
     const best = cands[0];
     if (!best) {
