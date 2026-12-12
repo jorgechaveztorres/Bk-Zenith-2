@@ -457,6 +457,9 @@ export class RideService {
       );
       const d = drv[0];
       if (!d || d.status !== 'AVAILABLE') throw new HttpError(409, 'Debes estar disponible para aceptar.');
+      if (await WalletService.isBlockedByDebt(conn, driverId)) {
+        throw new HttpError(403, 'Tienes una deuda de comisión pendiente. Recarga por Yape para seguir recibiendo pedidos.');
+      }
 
       await conn.execute(`UPDATE assignments SET status = 'ACCEPTED', responded_at = NOW(3) WHERE id = ?`, [assignmentId]);
       await conn.execute(
@@ -587,8 +590,9 @@ export class RideService {
       );
       await conn.execute(`UPDATE drivers_online SET status = 'AVAILABLE', current_ride_id = NULL WHERE driver_id = ?`, [driverId]);
       // + extra_stop_fee: parada extra por "me olvidé algo" aceptada (Fase 2 SOS pasajero, solo TAXI).
+      // En un traspaso por avería, el primer tramo ya se le cobró al motorizado anterior.
       await WalletService.chargeRideCommission(
-        conn, rideId, driverId, Number(ride.protected_price) + Number(ride.extra_stop_fee || 0), String(ride.order_type)
+        conn, rideId, driverId, RideService.currentDriverShare(ride, Number(ride.protected_price) + Number(ride.extra_stop_fee || 0)), String(ride.order_type)
       );
       await DriverRewardsService.recordRideCompleted(conn, driverId, rideId);
       await event(conn, rideId, 'MOTORIZADO', driverId, 'DELIVERY_OTP_CHECK', 'OK');
@@ -790,6 +794,13 @@ export class RideService {
     return { fraction, totalKm, baseKm };
   }
 
+  /** Lo que le corresponde al motorizado actual: en un traspaso, sin el tramo ya cobrado al anterior. */
+  private static currentDriverShare(ride: RowDataPacket, gross: number): number {
+    const leg1 = ride.transfer_leg1_driver_id && String(ride.transfer_leg1_driver_id) !== String(ride.driver_id)
+      ? Number(ride.transfer_leg1_fare || 0) : 0;
+    return Math.max(0, Number((gross - leg1).toFixed(2)));
+  }
+
   private static async endRideEarly(
     conn: PoolConnection, ride: RowDataPacket,
     reason: 'EMERGENCY' | 'FORGOT_ITEM_DECLINED' | 'BREAKDOWN_NO_TRANSFER' | 'DRIVER_MEDICAL_EMERGENCY' | 'PASSENGER_PAYMENT_REFUSAL' | 'PACKAGE_LOST_OR_DAMAGED',
@@ -814,11 +825,15 @@ export class RideService {
       [reason, proratedFare, rideId]
     );
     if (driverId) {
-      await conn.execute(`UPDATE drivers_online SET status = 'AVAILABLE', current_ride_id = NULL WHERE driver_id = ?`, [driverId]);
+      // Tras un robo/accidente con el paquete o una emergencia médica del motorizado, queda
+      // desconectado: no debe caerle otro pedido al instante. Se vuelve a conectar él mismo.
+      const goOffline = reason === 'DRIVER_MEDICAL_EMERGENCY' || reason === 'PACKAGE_LOST_OR_DAMAGED';
+      await conn.execute(`UPDATE drivers_online SET status = ?, current_ride_id = NULL WHERE driver_id = ?`, [goOffline ? 'OFFLINE' : 'AVAILABLE', driverId]);
+      if (goOffline) await conn.execute('UPDATE driver_profiles SET availability = 0 WHERE user_id = ?', [driverId]);
       // En "pasajero no quiere pagar" el conductor cobra igual: la deuda queda del
       // lado del pasajero (pending_debt), nunca se le descuenta al conductor.
       if (!opts.skipDriverPayout && !opts.zeroPrice) {
-        await WalletService.chargeRideCommission(conn, rideId, driverId, proratedFare, String(ride.order_type));
+        await WalletService.chargeRideCommission(conn, rideId, driverId, RideService.currentDriverShare(ride, proratedFare), String(ride.order_type));
       }
     }
     return proratedFare;
@@ -913,6 +928,10 @@ export class RideService {
       if (ride.passenger_id !== passengerId) throw new HttpError(403, 'Este pedido no es tuyo.');
       if (!ride.driver_id) throw new HttpError(400, 'Este pedido no tiene conductor asignado.');
       const driverId = String(ride.driver_id);
+      const [dup] = await conn.query<RowDataPacket[]>(
+        `SELECT 1 FROM driver_pressured_cancel_reports WHERE ride_id = ? AND reported_by = ? LIMIT 1`, [rideId, passengerId]
+      );
+      if (dup[0]) throw new HttpError(409, 'Ya reportaste esto en este viaje.');
 
       await conn.execute(
         `INSERT INTO driver_pressured_cancel_reports (id, driver_id, ride_id, reported_by) VALUES (?, ?, ?, ?)`,

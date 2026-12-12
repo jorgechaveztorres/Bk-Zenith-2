@@ -182,6 +182,8 @@ const main = async () => {
     await call('POST', '/rides/driver/presence', drv1.token, { ...MID, online: true });
     r = await call('POST', `/rides/${rideId}/sos/driver-medical-emergency`, drv1.token, { comment: 'Me descompensé' });
     check('el pedido queda ENDED_EARLY/DRIVER_MEDICAL_EMERGENCY', r.status === 200 && r.json.ride?.endReason === 'DRIVER_MEDICAL_EMERGENCY', r.json);
+    // Queda desconectado; él mismo se desconecta y se vuelve a conectar cuando está listo.
+    await call('POST', '/rides/driver/presence', drv1.token, { ...DEST, online: false });
 
     // ------------------------------------------------------------------
     console.log('4) "Cliente no quiere pagar" — DELIVERY normal: igual que TAXI, deuda del pasajero');
@@ -223,7 +225,9 @@ const main = async () => {
     );
     check('queda registrado el evento de robo', robberyEvents.length === 1, robberyEvents);
     const [drv1AfterLoss] = await pool.query<import('mysql2').RowDataPacket[]>('SELECT status FROM drivers_online WHERE driver_id = ?', [drv1.id]);
-    check('el conductor queda disponible de nuevo', drv1AfterLoss[0]?.status === 'AVAILABLE', drv1AfterLoss[0]);
+    check('el conductor queda desconectado (no le cae otro pedido al instante)', drv1AfterLoss[0]?.status === 'OFFLINE', drv1AfterLoss[0]);
+    // Él mismo se desconecta y se vuelve a conectar cuando está listo.
+    await call('POST', '/rides/driver/presence', drv1.token, { ...MID, online: false });
 
     console.log('   ...variante "accidente", mismo flujo');
     rideId = await makeDeliveryInProgress(cli.token, drv1);

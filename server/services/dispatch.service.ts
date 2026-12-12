@@ -49,6 +49,7 @@ export class DispatchService {
     const maxKmDelivery = await getNumberSetting('dispatch_max_km', 6);
     const maxKmTaxi = await getNumberSetting('dispatch_max_km_taxi', 8);
     const freshSeconds = await getNumberSetting('driver_fresh_seconds', 120);
+    const debtLimit = await getNumberSetting('wallet_debt_limit', 2);
 
     const notices: PendingNotice[] = [];
     const result = await withTransaction(async (conn): Promise<DispatchCycleResult> => {
@@ -165,10 +166,11 @@ export class DispatchService {
            AND d.driver_id NOT IN (SELECT a.driver_id FROM assignments a WHERE a.ride_id = ?)
            AND NOT EXISTS (SELECT 1 FROM assignments o WHERE o.driver_id = d.driver_id
                            AND o.status = 'OFFERED' AND o.expires_at > NOW(3))
+           AND NOT EXISTS (SELECT 1 FROM wallets w WHERE w.driver_id = d.driver_id AND w.cash_debt > ?)
          HAVING km <= ?
          ORDER BY km ASC
          LIMIT 1`,
-        [lat, lat, lng, requiredVehicle, freshSeconds, lat - dLat, lat + dLat, lng - dLng, lng + dLng, rideId, maxKm]
+        [lat, lat, lng, requiredVehicle, freshSeconds, lat - dLat, lat + dLat, lng - dLng, lng + dLng, rideId, debtLimit, maxKm]
       );
       const best = cands[0];
       if (!best) {

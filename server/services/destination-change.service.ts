@@ -142,7 +142,8 @@ export class DestinationChangeService {
         await event(conn, String(row.ride_id), isPassenger ? 'SOLICITANTE' : 'MOTORIZADO', userId, 'DESTINATION_CHANGE_REJECTED_ESCALATED');
       } else if (passengerAccepted && driverAccepted) {
         await conn.execute(
-          `UPDATE rides SET destination_address = ?, destination_lat = ?, destination_lng = ?, distance_km = ?, protected_price = ? WHERE id = ?`,
+          `UPDATE rides SET destination_address = ?, destination_lat = ?, destination_lng = ?, distance_km = ?, protected_price = ?,
+             destination_proximity_notified_m = NULL WHERE id = ?`,
           [row.new_destination_address, row.new_destination_lat, row.new_destination_lng, row.new_distance_km, row.new_price, row.ride_id]
         );
         await conn.execute(`UPDATE destination_change_requests SET passenger_accepted = ?, driver_accepted = ?, status = 'APPLIED', resolved_at = NOW(3) WHERE id = ?`,

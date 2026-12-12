@@ -66,7 +66,13 @@ export class DriverService {
       );
       const p = prof[0];
       if (!p) throw new HttpError(403, 'Tu cuenta no es de motorizado.');
-      if (wantsOnline) {
+
+      const [cur] = await conn.query<RowDataPacket[]>('SELECT status, current_ride_id, last_active FROM drivers_online WHERE driver_id = ? FOR UPDATE', [driverId]);
+      const busy = cur[0]?.status === 'BUSY';
+      // Con un pedido en curso, su GPS se acepta aunque lo suspendan o bloqueen a mitad
+      // del pedido: el cliente debe seguir viéndolo y él debe poder terminar la entrega.
+      // Las restricciones se aplican al conectarse para recibir pedidos nuevos.
+      if (wantsOnline && !busy) {
         if (p.is_blocked) throw new HttpError(403, 'Tu cuenta está bloqueada.');
         if (p.status !== 'APPROVED') throw new HttpError(403, 'Tus documentos aún no están aprobados.');
         await assertDriverIdentity(conn, driverId, { requireApproved: true });
@@ -74,10 +80,20 @@ export class DriverService {
         if (await WalletService.isBlockedByDebt(conn, driverId)) {
           throw new HttpError(403, 'Tienes una deuda de comisión pendiente. Recarga por Yape para seguir conectado.');
         }
+        // Tras un robo/accidente con el paquete o una emergencia médica, la app sigue mandando
+        // su GPS sola: no debe volver a recibir pedidos hasta que él mismo se desconecte y se
+        // vuelva a conectar (eso actualiza last_active después de la emergencia).
+        const [emg] = await conn.query<RowDataPacket[]>(
+          `SELECT 1 FROM rides WHERE driver_id = ? AND status = 'ENDED_EARLY'
+             AND end_reason IN ('DRIVER_MEDICAL_EMERGENCY','PACKAGE_LOST_OR_DAMAGED')
+             AND completed_at > COALESCE(?, '1970-01-01') LIMIT 1`,
+          [driverId, cur[0]?.last_active ?? null]
+        );
+        if (emg[0]) {
+          throw new HttpError(409, 'Tuviste una emergencia en tu último pedido. Desconéctate y vuelve a conectarte cuando estés listo.');
+        }
       }
 
-      const [cur] = await conn.query<RowDataPacket[]>('SELECT status, current_ride_id FROM drivers_online WHERE driver_id = ? FOR UPDATE', [driverId]);
-      const busy = cur[0]?.status === 'BUSY';
       if (!wantsOnline && busy) throw new HttpError(409, 'Termina tu pedido antes de desconectarte.');
       const status = busy ? 'BUSY' : wantsOnline ? 'AVAILABLE' : 'OFFLINE';
 

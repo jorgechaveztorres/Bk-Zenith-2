@@ -200,6 +200,8 @@ const main = async () => {
       await call('POST', `/rides/driver/offers/${off.json.offer.assignmentId}/accept`, drv.token);
       return rid;
     };
+    // Las comisiones de los casos anteriores ya pasan el límite de deuda: con deuda no recibe pedidos.
+    await pool.query('UPDATE wallets SET cash_debt = 0 WHERE driver_id = ?', [drv.id]);
     rideId = await makeTaxiAssigned();
     r = await call('POST', `/rides/${rideId}/report-pressured-cancel`, cli.token);
     check('1er reporte: responde 201, no suspende aún', r.status === 201 && r.json.suspended === false && r.json.reportCount === 1, r.json);
