@@ -69,7 +69,7 @@ router.post('/quote', handle(async (req) => {
   if (typeof b.originAddress !== 'string' || !b.originAddress.trim() || typeof b.destAddress !== 'string' || !b.destAddress.trim()) {
     throw new HttpError(400, 'Escribe la dirección de recojo y de destino.');
   }
-  const outside = coverageProblem(oLat, oLng, dLat, dLng);
+  const outside = coverageProblem('TAXI', oLat, oLng, dLat, dLng);
   if (outside) throw new HttpError(400, outside);
   const { pendingOrders, availableDrivers } = await localTaxiDemandSupply(oLat, oLng);
   const quote = await calculateServerQuote({

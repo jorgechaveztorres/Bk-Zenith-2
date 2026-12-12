@@ -256,7 +256,7 @@ export class RideService {
       throw new HttpError(400, 'La cotización no corresponde al tipo de servicio solicitado.');
     }
 
-    const outside = coverageProblem(quote.origin.lat, quote.origin.lng, quote.destination.lat, quote.destination.lng);
+    const outside = coverageProblem(quoteIsTaxi ? 'TAXI' : 'MOTO', quote.origin.lat, quote.origin.lng, quote.destination.lat, quote.destination.lng);
     if (outside) throw new HttpError(400, outside);
 
     const paymentMethod = ['cash', 'yape', 'plin'].includes(String(input.paymentMethod)) ? String(input.paymentMethod) : 'cash';

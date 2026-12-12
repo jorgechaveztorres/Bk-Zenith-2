@@ -276,8 +276,20 @@ const main = async () => {
     if (r.json.ride?.id) await cC.call('POST', `/rides/${r.json.ride.id}/cancel`, { reason: 'fin' });
     r = await cC.call('POST', '/pricing/quote', { originLat: P.plaza.lat, originLng: P.plaza.lng, destLat: LIMA.lat, destLng: LIMA.lng, originAddress: 'Plaza', destAddress: 'Lima' });
     check('un envío en moto de Trujillo a Lima (560 km) se rechaza por estar fuera de cobertura', r.status === 400, { status: r.status, precio: r.json.quote?.totalFare, km: r.json.quote?.distanceKm });
-    r = await cC.call('POST', '/taxi/quote', { originLat: P.plaza.lat, originLng: P.plaza.lng, destLat: LIMA.lat, destLng: LIMA.lng, originAddress: 'Plaza', destAddress: 'Lima' });
-    check('un taxi de Trujillo a Lima se rechaza por estar fuera de cobertura', r.status === 400, { status: r.status, precio: r.json.quote?.totalFare });
+    // Taxi (decisión de Kike, 12-12): sale de Trujillo hacia cualquier punto del Perú; moto, solo dentro de la ciudad.
+    const taxiFuera: [string, number, number][] = [['Virú', -8.4140, -78.7520], ['Chiclayo', -6.7714, -79.8409], ['Lima', LIMA.lat, LIMA.lng]];
+    for (const [n, la, lo] of taxiFuera) {
+      r = await cC.call('POST', '/taxi/quote', { originLat: P.plaza.lat, originLng: P.plaza.lng, destLat: la, destLng: lo, originAddress: 'Plaza', destAddress: n });
+      check(`un taxi de Trujillo a ${n} se acepta (sale de la ciudad)`, r.status === 200, { status: r.status, msg: r.json.message, precio: r.json.quote?.totalFare });
+    }
+    r = await cC.call('POST', '/taxi/quote', { originLat: P.plaza.lat, originLng: P.plaza.lng, destLat: -2.1900, destLng: -79.8900, originAddress: 'Plaza', destAddress: 'Guayaquil' });
+    check('un taxi de Trujillo a Guayaquil (Ecuador) se rechaza: el destino está fuera del Perú', r.status === 400, { status: r.status, msg: r.json.message });
+    r = await cC.call('POST', '/taxi/quote', { originLat: -8.4140, originLng: -78.7520, destLat: P.plaza.lat, destLng: P.plaza.lng, originAddress: 'Virú', destAddress: 'Plaza' });
+    check('un taxi que recoge en Virú (fuera de una ciudad en operación) se rechaza', r.status === 400, { status: r.status, msg: r.json.message });
+    r = await cC.call('POST', '/pricing/quote', { originLat: LIMA.lat, originLng: LIMA.lng, destLat: -12.1200, destLng: -77.0300, originAddress: 'Plaza Mayor de Lima', destAddress: 'Miraflores' });
+    check('Lima ya no está en operación: un envío en moto dentro de Lima se rechaza', r.status === 400, { status: r.status, msg: r.json.message });
+    r = await cC.call('POST', '/taxi/quote', { originLat: LIMA.lat, originLng: LIMA.lng, destLat: -12.1200, destLng: -77.0300, originAddress: 'Plaza Mayor de Lima', destAddress: 'Miraflores' });
+    check('Lima ya no está en operación: un taxi dentro de Lima se rechaza', r.status === 400, { status: r.status, msg: r.json.message });
     // Cobertura de Trujillo (decisión de Kike, 12-12): los distritos, balnearios y El Milagro entran; Virú y Chocope no.
     const dentro: [string, number, number][] = [
       ['Huanchaco', -8.0790, -79.1170], ['Huanchaco (playa norte)', -8.0560, -79.1360], ['Víctor Larco', -8.1300, -79.0400],
@@ -298,7 +310,7 @@ const main = async () => {
     check('un taxi de El Milagro a Salaverry se acepta', r.status === 200, { status: r.status, msg: r.json.message });
     for (const [n, la, lo] of fuera) {
       r = await cC.call('POST', '/pricing/quote', { originLat: P.plaza.lat, originLng: P.plaza.lng, destLat: la, destLng: lo, originAddress: 'Plaza', destAddress: n });
-      check(`un envío de la Plaza a ${n} se rechaza por estar fuera de cobertura`, r.status === 400, { status: r.status, msg: r.json.message });
+      check(`un envío en moto de la Plaza a ${n} se rechaza por estar fuera de la ciudad`, r.status === 400, { status: r.status, msg: r.json.message });
     }
     r = await cC.call('POST', '/pricing/quote', { originLat: 'abc', originLng: P.plaza.lng, destLat: P.realPlaza.lat, destLng: P.realPlaza.lng });
     check('coordenadas basura ("abc") en la cotización: 400, no error del servidor', r.status === 400, r);

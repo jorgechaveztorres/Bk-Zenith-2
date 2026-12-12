@@ -1,5 +1,6 @@
 import { getGeodesicDistance, MarketZone } from './pricing.service';
-import { CityCatalog, CityDefinition } from '../config/cities.config';
+import { CityCatalog, CityDefinition, CoverageService } from '../config/cities.config';
+import { isInsideCountry, countryName } from '../config/countries.config';
 
 export interface CityResolutionResult {
   city: string;
@@ -392,21 +393,58 @@ export function buildSupplyQueryFilters(
   };
 }
 
+export interface CoverageResult {
+  /** null si el viaje se puede hacer; si no, el mensaje para el cliente. */
+  problem: string | null;
+  /** true cuando es un taxi cuyo destino queda fuera de la ciudad del recojo. */
+  outOfCity: boolean;
+  /** Ciudad en operación donde está el recojo. */
+  city?: CityDefinition;
+}
+
+const insideBox = (c: CityDefinition, lat: number, lng: number) =>
+  lat >= c.boundingBox.latMin && lat <= c.boundingBox.latMax && lng >= c.boundingBox.lngMin && lng <= c.boundingBox.lngMax;
+
 /**
- * Cobertura: el recojo y el destino tienen que estar dentro del recuadro (boundingBox) de la MISMA ciudad
- * del catálogo (server/config/cities.config.ts). Es más estricto que resolveCityFromCoordinates, que también
- * cuenta como ciudad lo que está a 50 km del centro (eso metía a Virú y Chocope en Trujillo).
- * Trujillo: latitud -8.35 a -7.95 y longitud -79.20 a -78.85 (Huanchaco, Víctor Larco, La Esperanza,
- * El Porvenir, Florencia de Mora, Alto Trujillo, Laredo, Moche y Salaverry entran; Virú y Chocope no).
- * Se decide solo por coordenadas (el texto de la dirección lo escribe el cliente y no cuenta).
- * Devuelve null si el viaje está dentro de la cobertura, o el mensaje para el cliente si no.
+ * Cobertura por servicio. Se decide solo por coordenadas (el texto de la dirección lo escribe el cliente).
+ * - MOTO (envíos y comida): recojo y entrega dentro del recuadro (boundingBox) de la MISMA ciudad en operación.
+ *   Trujillo: latitud -8.35 a -7.95 y longitud -79.20 a -78.85 (Huanchaco con El Milagro, Víctor Larco, La Esperanza,
+ *   El Porvenir, Florencia de Mora, Alto Trujillo, Laredo, Moche y Salaverry entran; Virú y Chocope no).
+ * - TAXI: recojo dentro de una ciudad en operación. El destino puede estar en la ciudad (si atiende taxi) o en
+ *   cualquier punto del mismo país (si atiende taxiOutOfCity). Fuera del país, no.
+ * Qué ciudades operan y con qué servicios: server/config/cities.config.ts (services).
+ * El tope de km de los viajes fuera de la ciudad está en app_settings (taxi_out_max_km), ver taxiDistanceProblem.
  */
-export function coverageProblem(oLat: number, oLng: number, dLat: number, dLng: number): string | null {
-  // Solo cuentan las ciudades en operación (services en cities.config.ts). Lima, Arequipa, etc. siguen en el
-  // catálogo para las zonas de precio, pero no aceptan pedidos hasta que se enciendan sus servicios.
-  const o = CityCatalog.findOperatingCity(oLat, oLng, 'MOTO');
-  const d = CityCatalog.findOperatingCity(dLat, dLng, 'MOTO');
-  if (!o) return 'Por ahora no atendemos en esa zona de recojo.';
-  if (!d || d.code !== o.code) return `Por ahora solo hacemos viajes dentro de ${o.name}. El destino está fuera de la cobertura.`;
-  return null;
+export function checkCoverage(service: CoverageService, oLat: number, oLng: number, dLat: number, dLng: number): CoverageResult {
+  const o = CityCatalog.findOperatingCity(oLat, oLng, service);
+  if (!o) return { problem: 'Por ahora no atendemos en esa zona de recojo.', outOfCity: false };
+  const s = CityCatalog.servicesOf(o);
+  const sameCity = insideBox(o, dLat, dLng);
+
+  if (service === 'MOTO') {
+    if (!sameCity) return { problem: `Por ahora los envíos en moto son solo dentro de ${o.name}. El destino está fuera de la cobertura.`, outOfCity: false, city: o };
+    return { problem: null, outOfCity: false, city: o };
+  }
+
+  if (sameCity) {
+    if (!s.taxi) return { problem: `Por ahora en ${o.name} solo hacemos viajes en taxi que salen de la ciudad.`, outOfCity: false, city: o };
+    return { problem: null, outOfCity: false, city: o };
+  }
+  if (!s.taxiOutOfCity) return { problem: `Por ahora los viajes en taxi son solo dentro de ${o.name}. El destino está fuera de la cobertura.`, outOfCity: true, city: o };
+  if (!isInsideCountry(o.country || 'PE', dLat, dLng)) {
+    return { problem: `El destino está fuera del ${countryName(o.country || 'PE')}. Por ahora solo hacemos viajes dentro del país.`, outOfCity: true, city: o };
+  }
+  return { problem: null, outOfCity: true, city: o };
+}
+
+/** Atajo: solo el mensaje (null si el viaje se puede hacer). */
+export function coverageProblem(service: CoverageService, oLat: number, oLng: number, dLat: number, dLng: number): string | null {
+  return checkCoverage(service, oLat, oLng, dLat, dLng).problem;
+}
+
+/** ¿Un taxi de este recojo a este destino sale de la ciudad? (para avisar al conductor antes de aceptar). */
+export function taxiLeavesCity(oLat: number, oLng: number, dLat: number, dLng: number): { leaves: boolean; cityName: string | null } {
+  const o = CityCatalog.findOperatingCity(oLat, oLng, 'TAXI') || CityCatalog.findByBoundingBox(oLat, oLng);
+  if (!o) return { leaves: false, cityName: null };
+  return { leaves: !insideBox(o, dLat, dLng), cityName: o.name };
 }

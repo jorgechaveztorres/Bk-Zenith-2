@@ -45,7 +45,7 @@ router.post('/quote', async (req: Request, res: Response) => {
   if (typeof b.originAddress !== 'string' || !b.originAddress.trim() || typeof b.destAddress !== 'string' || !b.destAddress.trim()) {
     return res.status(400).json({ success: false, message: 'Escribe la dirección de recojo y de entrega.' });
   }
-  const outside = coverageProblem(oLat, oLng, dLat, dLng);
+  const outside = coverageProblem('MOTO', oLat, oLng, dLat, dLng);
   if (outside) return res.status(400).json({ success: false, message: outside });
   try {
     const { pendingOrders, availableDrivers } = await localDemandSupply(oLat, oLng);

@@ -78,7 +78,7 @@ export class ScheduledTaxiService {
     if (typeof input.originAddress !== 'string' || typeof input.destAddress !== 'string') {
       throw new HttpError(400, 'Escribe la dirección de recojo y de destino.');
     }
-    const outside = coverageProblem(input.originLat, input.originLng, input.destLat, input.destLng);
+    const outside = coverageProblem('TAXI', input.originLat, input.originLng, input.destLat, input.destLng);
     if (outside) throw new HttpError(400, outside);
     if (!input.originAddress?.trim() || !input.destAddress?.trim()) {
       throw new HttpError(400, 'Escribe la dirección de recojo y de destino.');
