@@ -79,7 +79,8 @@ export class TopupService {
     if (!Number.isFinite(requested) || requested < 5 || requested > 2000) {
       throw new HttpError(400, 'El monto debe estar entre S/ 5 y S/ 2000.');
     }
-    const op = typeof operationNumber === 'string' ? operationNumber.trim().slice(0, 30) : '';
+    // Sin espacios: "123 456" y "123456" son el mismo número de operación.
+    const op = typeof operationNumber === 'string' ? operationNumber.replace(/\s+/g, '').slice(0, 30) : '';
     if (!op) throw new HttpError(400, 'Escribe el número de operación de tu Yape.');
 
     const pool = getPool();
@@ -88,15 +89,33 @@ export class TopupService {
     );
     if (pending[0]) throw new HttpError(409, 'Ya tienes una recarga esperando revisión.');
 
-    const id = newId();
-    const expiresAt = new Date(Date.now() + 72 * 3600 * 1000);
-    await pool.execute(
-      `INSERT INTO topup_requests (id, reference_code, driver_id, requested_amount, operation_number, status, expires_at)
-       VALUES (?, ?, ?, ?, ?, 'RECEIPT_SUBMITTED', ?)`,
-      [id, newReference(), driverId, money(requested), op, expiresAt]
-    );
-    const [rows] = await pool.query<RowDataPacket[]>(`${SELECT} WHERE t.id = ?`, [id]);
-    return toView(rows[0]);
+    // Un número de operación de Yape sirve para una sola recarga (de cualquier motorizado), salvo que la
+    // anterior se haya rechazado. Antes no se revisaba: otro motorizado, o el mismo después de acreditada,
+    // podía mandar el mismo número y el admin veía dos pedidos por un solo pago.
+    // GET_LOCK pone en fila dos envíos del mismo número al mismo tiempo, sin tocar la tabla.
+    const conn = await pool.getConnection();
+    const lockName = `zenith_topup_op_${op}`;
+    try {
+      const [got] = await conn.query<RowDataPacket[]>('SELECT GET_LOCK(?, 5) AS ok', [lockName]);
+      if (Number(got[0]?.ok) !== 1) throw new HttpError(409, 'Estamos revisando ese número de operación. Intenta en unos segundos.');
+      const [used] = await conn.query<RowDataPacket[]>(
+        `SELECT id FROM topup_requests WHERE REPLACE(operation_number, ' ', '') = ? AND status <> 'REJECTED' LIMIT 1`, [op]
+      );
+      if (used[0]) throw new HttpError(409, 'Ese número de operación ya se usó en otra recarga. Revisa tu Yape o contacta a soporte.');
+
+      const id = newId();
+      const expiresAt = new Date(Date.now() + 72 * 3600 * 1000);
+      await conn.execute(
+        `INSERT INTO topup_requests (id, reference_code, driver_id, requested_amount, operation_number, status, expires_at)
+         VALUES (?, ?, ?, ?, ?, 'RECEIPT_SUBMITTED', ?)`,
+        [id, newReference(), driverId, money(requested), op, expiresAt]
+      );
+      const [rows] = await conn.query<RowDataPacket[]>(`${SELECT} WHERE t.id = ?`, [id]);
+      return toView(rows[0]);
+    } finally {
+      await conn.query('SELECT RELEASE_LOCK(?)', [lockName]).catch(() => undefined);
+      conn.release();
+    }
   }
 
   /**

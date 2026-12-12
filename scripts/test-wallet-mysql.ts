@@ -157,6 +157,13 @@ const main = async () => {
     r = await call('POST', `/topups/${topup2}/reject`, admin.token, { reason: 'No se ve el Yape en la cuenta' });
     check('rechaza la recarga con motivo', r.status === 200 && r.json.topup?.status === 'REJECTED', r.json);
 
+    console.log('Número de operación de Yape repetido');
+    r = await call('POST', '/topups', drv.token, { amount: 20, operationNumber: '123 456' });
+    check('un número de operación ya acreditado no se puede reusar (aunque tenga espacios)', r.status === 409, r.json);
+    r = await call('POST', '/topups', drv.token, { amount: 5, operationNumber: '555555' });
+    check('un número de una recarga rechazada sí se puede volver a mandar', r.status === 201, r.json);
+    await pool.query(`UPDATE topup_requests SET status = 'REJECTED' WHERE id = ?`, [String(r.json.topup?.id)]);
+
     console.log('Límite de deuda bloquea la conexión');
     await pool.query('UPDATE wallets SET cash_debt = 60 WHERE driver_id = ?', [drv.id]);
     await call('POST', '/rides/driver/presence', drv.token, { lat: PLAZA.lat, lng: PLAZA.lng, online: false });
