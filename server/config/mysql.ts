@@ -35,9 +35,14 @@ export const getPool = (): Pool => {
 };
 
 /** Ejecuta una función dentro de una transacción; hace rollback si algo falla. */
-export const withTransaction = async <T>(fn: (conn: PoolConnection) => Promise<T>): Promise<T> => {
+export const withTransaction = async <T>(
+  fn: (conn: PoolConnection) => Promise<T>,
+  opts: { isolation?: 'READ COMMITTED' } = {}
+): Promise<T> => {
   const conn = await getPool().getConnection();
   try {
+    // SET TRANSACTION (sin SESSION) vale solo para la próxima transacción de esta conexión.
+    if (opts.isolation) await conn.query(`SET TRANSACTION ISOLATION LEVEL ${opts.isolation}`);
     await conn.beginTransaction();
     const result = await fn(conn);
     await conn.commit();

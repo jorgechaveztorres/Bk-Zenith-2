@@ -169,10 +169,25 @@ export class DispatchService {
            AND NOT EXISTS (SELECT 1 FROM wallets w WHERE w.driver_id = d.driver_id AND w.cash_debt > ?)
          HAVING km <= ?
          ORDER BY km ASC
-         LIMIT 1`,
+         LIMIT 5`,
         [lat, lat, lng, requiredVehicle, freshSeconds, lat - dLat, lat + dLat, lng - dLng, lng + dLng, rideId, debtLimit, maxKm]
       );
-      const best = cands[0];
+      // Con varios pedidos a la vez, dos despachos podían elegir al mismo motorizado (la consulta de arriba
+      // no ve la oferta que el otro aún no confirma) y le llegaban dos ofertas juntas. Ahora se bloquea la
+      // fila del motorizado y se vuelve a mirar si ya tiene una oferta viva; si la tiene, se pasa al siguiente.
+      let best: RowDataPacket | undefined;
+      for (const cand of cands) {
+        const [lock] = await conn.query<RowDataPacket[]>(
+          `SELECT driver_id FROM drivers_online WHERE driver_id = ? AND status = 'AVAILABLE' FOR UPDATE`, [cand.driver_id]
+        );
+        if (!lock[0]) continue;
+        const [live] = await conn.query<RowDataPacket[]>(
+          `SELECT 1 FROM assignments WHERE driver_id = ? AND status = 'OFFERED' AND expires_at > NOW(3) LIMIT 1`, [cand.driver_id]
+        );
+        if (live[0]) continue;
+        best = cand;
+        break;
+      }
       if (!best) {
         await logDispatch(conn, rideId, 'NO_DRIVERS_AVAILABLE', 'No hay motorizados disponibles cerca.', { attempt });
         return { dispatched: false, rideId, status: 'NO_DRIVERS', attemptNumber: attempt };
@@ -190,7 +205,7 @@ export class DispatchService {
       });
       notices.push({ userId: String(best.driver_id), event: { type: 'offer', rideId, assignmentId } });
       return { dispatched: true, rideId, status: 'OFFERED', assignedDriverId: String(best.driver_id), attemptNumber: attempt };
-    });
+    }, { isolation: 'READ COMMITTED' }); // para que la revisión de arriba vea ofertas recién confirmadas por otro despacho
     notify(notices);
     return result;
   }
