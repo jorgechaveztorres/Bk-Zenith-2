@@ -163,6 +163,7 @@ export class DispatchService {
          WHERE d.status = 'AVAILABLE'
            AND d.last_active > NOW(3) - INTERVAL ? SECOND
            AND d.lat BETWEEN ? AND ? AND d.lng BETWEEN ? AND ?
+           AND d.driver_id <> ?  -- nunca ofrecerle a un motorizado su propio pedido (ganaba puntos por entregarse a sí mismo)
            AND d.driver_id NOT IN (SELECT a.driver_id FROM assignments a WHERE a.ride_id = ?)
            AND NOT EXISTS (SELECT 1 FROM assignments o WHERE o.driver_id = d.driver_id
                            AND o.status = 'OFFERED' AND o.expires_at > NOW(3))
@@ -170,7 +171,7 @@ export class DispatchService {
          HAVING km <= ?
          ORDER BY km ASC
          LIMIT 5`,
-        [lat, lat, lng, requiredVehicle, freshSeconds, lat - dLat, lat + dLat, lng - dLng, lng + dLng, rideId, debtLimit, maxKm]
+        [lat, lat, lng, requiredVehicle, freshSeconds, lat - dLat, lat + dLat, lng - dLng, lng + dLng, String(ride.passenger_id), rideId, debtLimit, maxKm]
       );
       // Con varios pedidos a la vez, dos despachos podían elegir al mismo motorizado (la consulta de arriba
       // no ve la oferta que el otro aún no confirma) y le llegaban dos ofertas juntas. Ahora se bloquea la
