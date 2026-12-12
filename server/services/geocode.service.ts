@@ -162,6 +162,25 @@ const CACHE_MAX = 2000;
 /** Parámetros fijos de cada búsqueda en Trujillo (pedido exacto del dueño). */
 const TRUJILLO_PROXIMITY = '-79.0295,-8.1117';
 const TRUJILLO_BBOX = '-79.15,-8.20,-78.90,-8.02';
+
+/**
+ * Alcance del buscador. 'ciudad' (por defecto): solo direcciones de la ciudad (envíos en moto).
+ * 'pais': cualquier lugar del Perú (destino de un taxi que sale de la ciudad), ordenado por cercanía.
+ */
+export type SearchScope = 'ciudad' | 'pais';
+export const parseSearchScope = (raw: unknown): SearchScope => (raw === 'pais' || raw === 'país' ? 'pais' : 'ciudad');
+
+/** Parámetros fijos de Mapbox Search Box según el alcance (exportado para las pruebas). */
+export const searchBoxParams = (q: string, scope: SearchScope): Record<string, string> => ({
+  q,
+  language: 'es',
+  country: 'PE',
+  limit: '5',
+  proximity: TRUJILLO_PROXIMITY,
+  ...(scope === 'ciudad' ? { bbox: TRUJILLO_BBOX } : {}),
+  types: SEARCH_TYPES,
+  auto_complete: 'true',
+});
 const SEARCH_TYPES = 'address,place,poi,neighborhood,locality';
 
 /**
@@ -252,21 +271,9 @@ const request = async (url: string): Promise<unknown> => {
 const callGeocoding = (path: string, params: Record<string, string>): Promise<unknown> =>
   request(`${GEOCODING_BASE}${path}?${new URLSearchParams({ language: 'es', access_token: TOKEN, ...params })}`);
 
-/** Search Box API (búsqueda de lugares) con los parámetros fijos de Trujillo. */
-const callSearchBox = (q: string): Promise<unknown> =>
-  request(
-    `${SEARCHBOX_BASE}/forward?${new URLSearchParams({
-      q,
-      access_token: TOKEN,
-      language: 'es',
-      country: 'PE',
-      limit: '5',
-      proximity: TRUJILLO_PROXIMITY,
-      bbox: TRUJILLO_BBOX,
-      types: SEARCH_TYPES,
-      auto_complete: 'true',
-    })}`,
-  );
+/** Search Box API (búsqueda de lugares): en la ciudad, dentro del recuadro de Trujillo; en el país, todo el Perú. */
+const callSearchBox = (q: string, scope: SearchScope = 'ciudad'): Promise<unknown> =>
+  request(`${SEARCHBOX_BASE}/forward?${new URLSearchParams({ ...searchBoxParams(q, scope), access_token: TOKEN })}`);
 
 const toResult = (f: MapboxFeature): GeoResult => ({
   address: shortAddress(f),
@@ -311,16 +318,17 @@ const searchNominatim = async (q: string): Promise<GeoResult[]> => {
     .filter((r) => r.address && Number.isFinite(r.lat) && Number.isFinite(r.lng));
 };
 
-export const searchAddress = async (rawQuery: unknown): Promise<GeoResult[]> => {
+export const searchAddress = async (rawQuery: unknown, rawScope?: unknown): Promise<GeoResult[]> => {
+  const scope = parseSearchScope(rawScope);
   const raw = typeof rawQuery === 'string' ? rawQuery.trim().replace(/\s+/g, ' ').slice(0, 120) : '';
   if (raw.length < 3) throw new HttpError(400, 'Escribe al menos 3 letras.');
   const q = stripNoise(expandAliases(raw));
   if (q.length < 3) throw new HttpError(400, 'Escribe al menos 3 letras.');
 
-  return cached(`s:${q.toLowerCase()}`, async () => {
+  return cached(`s:${scope}:${q.toLowerCase()}`, async () => {
     let mapboxResults: GeoResult[] = [];
     try {
-      const data = (await callSearchBox(q)) as MapboxFeatureCollection;
+      const data = (await callSearchBox(q, scope)) as MapboxFeatureCollection;
       const features = Array.isArray(data?.features) ? data.features : [];
       mapboxResults = features.map(toResult).filter((r) => Number.isFinite(r.lat) && Number.isFinite(r.lng));
     } catch {

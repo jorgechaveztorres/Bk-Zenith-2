@@ -20,6 +20,7 @@ import { WaitEscalationService } from '../../server/services/wait-escalation.ser
 import { ScheduledTaxiService } from '../../server/services/scheduled-taxi.service';
 import { getPool } from '../../server/config/mysql';
 import { clearSettingsCache } from '../../server/services/settings.service';
+import { searchBoxParams, parseSearchScope } from '../../server/services/geocode.service';
 import { guard, Logbook, P, north, meters, sleep, startWorld, type Bot, type J, type Pt, type World } from './kit';
 
 guard();
@@ -327,6 +328,15 @@ const main = async () => {
       if (offIn) await dOut.call('POST', `/rides/driver/offers/${offIn.assignmentId}/reject`);
       await cancelOpen(cC);
       await clearFleet();
+    }
+    {
+      // Buscador: la moto busca solo en la ciudad; el destino del taxi (alcance=pais) busca en todo el Perú.
+      const ciudad = searchBoxParams('plaza de armas', parseSearchScope(undefined));
+      const pais = searchBoxParams('plaza de armas', parseSearchScope('pais'));
+      check('el buscador de direcciones busca solo en Trujillo por defecto y en todo el Perú con alcance=pais',
+        Boolean(ciudad.bbox) && !pais.bbox && pais.country === 'PE', { ciudad: ciudad.bbox, pais: pais.bbox ?? 'sin recuadro', paisCodigo: pais.country });
+      r = await cC.call('GET', '/geo/search?q=ab&alcance=pais');
+      check('el buscador con alcance=pais sigue pidiendo al menos 3 letras (400, no error del servidor)', r.status === 400, { status: r.status });
     }
     r = await cC.call('POST', '/taxi/quote', { originLat: P.plaza.lat, originLng: P.plaza.lng, destLat: -2.1900, destLng: -79.8900, originAddress: 'Plaza', destAddress: 'Guayaquil' });
     check('un taxi de Trujillo a Guayaquil (Ecuador) se rechaza: el destino está fuera del Perú', r.status === 400, { status: r.status, msg: r.json.message });

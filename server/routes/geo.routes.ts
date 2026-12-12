@@ -26,8 +26,11 @@ const handle = (fn: (req: Request) => Promise<unknown>) => async (req: Request, 
   }
 };
 
-/** GET /api/geo/search?q=av españa 123 */
-router.get('/search', handle(async (req) => ({ results: await searchAddress(req.query.q) })));
+/**
+ * GET /api/geo/search?q=av españa 123[&alcance=pais]
+ * Sin alcance: solo direcciones de la ciudad (moto). alcance=pais: todo el Perú (destino del taxi fuera de la ciudad).
+ */
+router.get('/search', handle(async (req) => ({ results: await searchAddress(req.query.q, req.query.alcance) })));
 
 /** GET /api/geo/reverse?lat=-8.11&lng=-79.02 */
 router.get('/reverse', handle(async (req) => ({ place: await reverseGeocode(req.query.lat, req.query.lng) })));
