@@ -213,7 +213,11 @@ const main = async () => {
     const [drv1After] = await pool.query<import('mysql2').RowDataPacket[]>(
       'SELECT status FROM drivers_online WHERE driver_id = ?', [drv1.id]
     );
-    check('el conductor queda disponible de nuevo', drv1After[0]?.status === 'AVAILABLE', drv1After[0]);
+    check('el conductor queda desconectado (no le cae otro pedido al instante)', drv1After[0]?.status === 'OFFLINE', drv1After[0]);
+    r = await call('POST', '/rides/driver/presence', drv1.token, { ...MID, online: true });
+    check('el GPS automático de su app no lo vuelve a poner libre', r.status === 409, r.json);
+    // Él mismo se desconecta y se vuelve a conectar cuando está listo.
+    await call('POST', '/rides/driver/presence', drv1.token, { ...MID, online: false });
 
     // ------------------------------------------------------------------
     console.log('4) "Pasajero no quiere pagar": termina el viaje, el conductor cobra igual, la deuda queda del pasajero');
