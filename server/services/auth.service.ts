@@ -8,6 +8,7 @@ import { getPool, withTransaction } from '../config/mysql';
 import { getEmailSender } from './email.service';
 import { consumeWhatsappCode, sendWhatsappCode } from './whatsapp.service';
 import { assertDniAvailable, assertPhoneAvailable, normalizeDni } from './identity.service';
+import { getNumberSetting } from './settings.service';
 
 /**
  * LOGIN ZÉNITH (migración 031):
@@ -341,7 +342,10 @@ export const completePhonePasswordReset = async (input: {
     const user = await findByPhone(conn, phone, true);
     if (!user || user.is_blocked === 1 || Number(user.phone_verified) !== 1) throw new AuthError(400, 'Código incorrecto.');
     await consumeWhatsappCode(conn, phone, 'RESET_PASSWORD', input.code);
-    await conn.execute<ResultSetHeader>('UPDATE users SET password_hash = ? WHERE id = ?', [passwordHash, user.id]);
+    await conn.execute<ResultSetHeader>(
+      'UPDATE users SET password_hash = ?, failed_logins = 0, last_failed_login_at = NULL, login_locked_until = NULL WHERE id = ?',
+      [passwordHash, user.id]
+    );
     await conn.execute('UPDATE refresh_tokens SET revoked_at = NOW(3) WHERE user_id = ? AND revoked_at IS NULL', [user.id]);
     await conn.execute(
       `INSERT INTO audit_logs (actor_id, actor_role, action, target_type, target_id) VALUES (?, ?, 'PASSWORD_RESET', 'user', ?)`,
@@ -381,9 +385,38 @@ export const login = async (input: { identifier: unknown; password: unknown; dev
   const user = raw.includes('@')
     ? await findByEmail(getPool(), normalizeEmail(raw))
     : await findByPhone(getPool(), normalizePhone(raw));
-  const ok = user?.password_hash ? await bcrypt.compare(input.password, user.password_hash) : false;
-  if (!user || !ok) throw new AuthError(401, 'Celular o clave incorrectos.');
+  if (!user) throw new AuthError(401, 'Celular o clave incorrectos.');
+
+  // Protección de la cuenta: el límite por IP no sirve si el atacante cambia de IP. Por eso también se
+  // cuentan las claves equivocadas seguidas de ESTA cuenta, vengan de donde vengan.
+  const maxFailures = await getNumberSetting('login_max_failures', 10);
+  const lockMinutes = await getNumberSetting('login_lock_minutes', 15);
+  const lockedMsg = `Por seguridad bloqueamos el ingreso con clave por ${lockMinutes} minutos tras muchas claves equivocadas. Si olvidaste tu clave, recupérala por WhatsApp.`;
+  const [lk] = await getPool().query<RowDataPacket[]>(
+    'SELECT login_locked_until > NOW(3) AS locked FROM users WHERE id = ?', [user.id]
+  );
+  if (Number(lk[0]?.locked)) throw new AuthError(423, lockedMsg);
+
+  const ok = user.password_hash ? await bcrypt.compare(input.password, user.password_hash) : false;
+  if (!ok) {
+    // Si la última clave equivocada fue hace más que el tiempo de bloqueo, el conteo vuelve a empezar.
+    await getPool().execute(
+      `UPDATE users SET
+         failed_logins = IF(last_failed_login_at IS NULL OR last_failed_login_at < NOW(3) - INTERVAL ? MINUTE, 1, failed_logins + 1),
+         last_failed_login_at = NOW(3)
+       WHERE id = ?`, [lockMinutes, user.id]
+    );
+    const [fl] = await getPool().query<RowDataPacket[]>('SELECT failed_logins FROM users WHERE id = ?', [user.id]);
+    if (Number(fl[0]?.failed_logins) >= maxFailures) {
+      await getPool().execute(
+        'UPDATE users SET login_locked_until = NOW(3) + INTERVAL ? MINUTE, failed_logins = 0 WHERE id = ?', [lockMinutes, user.id]
+      );
+      throw new AuthError(423, lockedMsg);
+    }
+    throw new AuthError(401, 'Celular o clave incorrectos.');
+  }
   if (user.is_blocked === 1) throw new AuthError(403, 'Tu cuenta está bloqueada. Escribe a soporte.');
+  await getPool().execute('UPDATE users SET failed_logins = 0, last_failed_login_at = NULL WHERE id = ?', [user.id]);
   return createSession(null, user, input.deviceInfo);
 };
 
@@ -452,7 +485,10 @@ export const completePasswordReset = async (input: {
     await consumeOtp(conn, email, 'RESET_PASSWORD', input.code);
     const user = await findByEmail(conn, email, true);
     if (!user) throw new AuthError(400, 'Código incorrecto.');
-    await conn.execute<ResultSetHeader>('UPDATE users SET password_hash = ? WHERE id = ?', [passwordHash, user.id]);
+    await conn.execute<ResultSetHeader>(
+      'UPDATE users SET password_hash = ?, failed_logins = 0, last_failed_login_at = NULL, login_locked_until = NULL WHERE id = ?',
+      [passwordHash, user.id]
+    );
     await conn.execute('UPDATE refresh_tokens SET revoked_at = NOW(3) WHERE user_id = ? AND revoked_at IS NULL', [user.id]);
     await conn.execute(
       `INSERT INTO audit_logs (actor_id, actor_role, action, target_type, target_id) VALUES (?, ?, 'PASSWORD_RESET', 'user', ?)`,

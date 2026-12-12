@@ -666,12 +666,27 @@ const main = async () => {
       if (x.status === 429) { got429 = true; break; }
     }
     check('35 claves equivocadas desde el mismo celular: se frena con "demasiados intentos"', got429);
+    // Se borra el bloqueo que dejó la prueba anterior (como si hubieran pasado los minutos), para medir
+    // esta prueba por sí sola: un atacante que cambia de IP en cada intento.
+    await w.pool.query('UPDATE users SET failed_logins = 0, last_failed_login_at = NULL, login_locked_until = NULL WHERE id = ?', [vic.id]).catch(() => undefined);
     let locked = false;
+    let lockedAt = 0;
     for (let i = 0; i < 40; i++) {
       const x = await raw(`10.96.${Math.floor(i / 200)}.${(i % 200) + 1}`, 'POST', '/auth/login', { phone: vic.phone, password: `mala${i}` });
-      if (x.status === 429 || x.status === 423 || /bloque|intentos/i.test(String(x.json.message))) { locked = true; break; }
+      if (x.status === 429 || x.status === 423 || /bloque|intentos/i.test(String(x.json.message))) { locked = true; lockedAt = i + 1; break; }
     }
-    check('40 claves equivocadas desde 40 IPs distintas: la cuenta se protege', locked);
+    check('40 claves equivocadas desde 40 IPs distintas: la cuenta se protege', locked, { bloqueada_en_el_intento: lockedAt });
+    if (locked) {
+      r = await raw('10.96.9.1', 'POST', '/auth/login', { phone: vic.phone, password: 'clave123' });
+      check('con la cuenta protegida, ni la clave correcta entra hasta que pase el bloqueo', r.status === 423, { status: r.status });
+      // La prueba del código de recuperación dejó este número bloqueado 60 min para WhatsApp: se borra ese
+      // bloqueo (como si hubiera pasado la hora) para probar la salida normal del dueño.
+      await w.pool.query('DELETE FROM whatsapp_otp_locks WHERE phone = ?', [e164]).catch(() => undefined);
+      await raw('10.96.9.2', 'POST', '/auth/password/phone/forgot', { phone: e164 });
+      await raw('10.96.9.3', 'POST', '/auth/password/phone/reset', { phone: e164, code: inbox.get(e164), newPassword: 'clave123' });
+      r = await raw('10.96.9.4', 'POST', '/auth/login', { phone: vic.phone, password: 'clave123' });
+      check('el dueño recupera su clave por WhatsApp y vuelve a entrar al momento', r.status === 200, { status: r.status, msg: r.json.message });
+    }
     await raw('10.95.0.1', 'POST', '/auth/register/phone/start', { phone: '+51911222333' });
     r = await raw('10.95.0.1', 'POST', '/auth/register/phone/verify', { dni: vic.phone.slice(-8), phone: '+51911222333', code: inbox.get('+51911222333'), password: 'clave123', fullName: 'Cuenta Duplicada', role: 'CLIENTE' });
     check('una segunda cuenta con el mismo DNI (otro celular) se rechaza', r.status === 409 || r.status === 400, { status: r.status, msg: r.json.message });
