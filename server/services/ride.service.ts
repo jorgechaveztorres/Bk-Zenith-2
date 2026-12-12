@@ -301,6 +301,13 @@ export class RideService {
         return { ride: toRideView(rows[0]), otpCode: String(rows[0].otp_code || ''), idempotent: true };
       }
 
+      // Una cotización sirve para un solo pedido. Si el cliente cancela y vuelve a pedir con la misma
+      // cotización (otra clave de reintento), se le pide cotizar de nuevo: el precio no queda congelado.
+      const [usedQuote] = await conn.query<RowDataPacket[]>(
+        'SELECT id FROM rides WHERE quote_id = ? LIMIT 1', [quote.quoteId]
+      );
+      if (usedQuote[0]) throw new HttpError(409, 'Esta cotización ya se usó. Vuelve a cotizar.');
+
       // Un cliente no puede tener dos pedidos activos a la vez.
       const [active] = await conn.query<RowDataPacket[]>(
         `SELECT id FROM rides WHERE passenger_id = ?
