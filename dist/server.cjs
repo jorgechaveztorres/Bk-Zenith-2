@@ -551,11 +551,16 @@ var assertCanOrder = async (conn, userId) => {
   if (u.identity_status === "REJECTED") {
     throw new HttpError(403, `Tu verificaci\xF3n fue rechazada${u.identity_rejection_reason ? `: ${u.identity_rejection_reason}` : ""}. Vuelve a subir tus fotos.`);
   }
-  if (u.identity_status !== "SUBMITTED" && u.identity_status !== "APPROVED") {
+  if (u.identity_status === "SUBMITTED") {
+    throw new HttpError(403, IN_REVIEW_ORDER);
+  }
+  if (u.identity_status !== "APPROVED") {
     throw new HttpError(403, "Antes de pedir, sube tu foto de DNI y tu selfie con el DNI.");
   }
 };
-var assertDriverIdentity = async (exec, driverId) => {
+var IN_REVIEW_ORDER = "Tu identidad est\xE1 en revisi\xF3n. Podr\xE1s pedir cuando el administrador la apruebe.";
+var IN_REVIEW_ONLINE = "Tu identidad est\xE1 en revisi\xF3n. Podr\xE1s conectarte cuando el administrador la apruebe.";
+var assertDriverIdentity = async (exec, driverId, opts = {}) => {
   const u = await loadUser(exec, driverId);
   const uploaded = await uploadedKinds(exec, driverId);
   if (!u.dni || Number(u.phone_verified) !== 1) {
@@ -565,6 +570,7 @@ var assertDriverIdentity = async (exec, driverId) => {
     throw new HttpError(403, "Primero sube tus fotos de verificaci\xF3n: DNI adelante y atr\xE1s, selfie con DNI y moto con placa.");
   }
   if (u.identity_status === "REJECTED") throw new HttpError(403, "Tu verificaci\xF3n de identidad fue rechazada. Vuelve a subir tus fotos.");
+  if (opts.requireApproved && u.identity_status !== "APPROVED") throw new HttpError(403, IN_REVIEW_ONLINE);
 };
 var banUser = async (conn, userId, reason, actorId) => {
   const u = await loadUser(conn, userId, true);
@@ -3422,7 +3428,7 @@ var DriverService = class {
       if (wantsOnline) {
         if (p.is_blocked) throw new HttpError(403, "Tu cuenta est\xE1 bloqueada.");
         if (p.status !== "APPROVED") throw new HttpError(403, "Tus documentos a\xFAn no est\xE1n aprobados.");
-        await assertDriverIdentity(conn, driverId);
+        await assertDriverIdentity(conn, driverId, { requireApproved: true });
         if (Number(p.suspended)) throw new HttpError(403, "Tu cuenta est\xE1 suspendida temporalmente.");
         if (await WalletService.isBlockedByDebt(conn, driverId)) {
           throw new HttpError(403, "Tienes una deuda de comisi\xF3n pendiente. Recarga por Yape para seguir conectado.");
