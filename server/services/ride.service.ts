@@ -281,8 +281,18 @@ export class RideService {
     const otpMinutes = await getNumberSetting('pickup_otp_minutes', 60);
 
     const result = await withTransaction(async (conn) => {
+      // Primero se bloquea la fila del cliente: así dos toques seguidos del mismo cliente van en fila
+      // (uno espera al otro) y pedidos de clientes distintos no se estorban.
+      // Antes se bloqueaba idempotency_keys con FOR UPDATE sobre una clave que aún no existe; eso toma un
+      // "candado de hueco" y dos pedidos a la vez se trababan entre sí (ER_LOCK_DEADLOCK -> "Error del servidor").
+      const [users] = await conn.query<RowDataPacket[]>(
+        'SELECT full_name, phone, is_blocked, blocked_until, pending_debt FROM users WHERE id = ? FOR UPDATE', [input.passengerId]
+      );
+      const user = users[0];
+      if (!user || user.is_blocked) throw new HttpError(403, 'Cuenta no disponible.');
+
       const [idem] = await conn.query<RowDataPacket[]>(
-        'SELECT resource_id, payload_hash FROM idempotency_keys WHERE idem_key = ? FOR UPDATE', [idemKey]
+        'SELECT resource_id, payload_hash FROM idempotency_keys WHERE idem_key = ?', [idemKey]
       );
       if (idem[0]) {
         if (idem[0].payload_hash !== payloadHash) throw new HttpError(409, 'Esta cotización ya se usó para otro pedido.');
@@ -299,11 +309,6 @@ export class RideService {
       );
       if (active[0]) throw new HttpError(409, 'Ya tienes un pedido en curso.');
 
-      const [users] = await conn.query<RowDataPacket[]>(
-        'SELECT full_name, phone, is_blocked, blocked_until, pending_debt FROM users WHERE id = ?', [input.passengerId]
-      );
-      const user = users[0];
-      if (!user || user.is_blocked) throw new HttpError(403, 'Cuenta no disponible.');
       if (user.blocked_until && new Date(user.blocked_until).getTime() > Date.now()) {
         throw new HttpError(403, 'Tu cuenta está bloqueada temporalmente por cancelaciones repetidas. Intenta más tarde o contacta a soporte.');
       }
@@ -352,10 +357,16 @@ export class RideService {
           wantsEntrepreneur ? 1 : 0, entrepreneurQrPath, entrepreneurQrProvider, wantsEntrepreneur ? 'pending' : null,
         ]
       );
-      await conn.execute(
-        `INSERT INTO idempotency_keys (idem_key, user_id, scope, resource_id, payload_hash) VALUES (?, ?, 'RIDE_REQUEST', ?, ?)`,
-        [idemKey, input.passengerId, rideId, payloadHash]
-      );
+      try {
+        await conn.execute(
+          `INSERT INTO idempotency_keys (idem_key, user_id, scope, resource_id, payload_hash) VALUES (?, ?, 'RIDE_REQUEST', ?, ?)`,
+          [idemKey, input.passengerId, rideId, payloadHash]
+        );
+      } catch (err) {
+        // Otra cuenta ya usó esta misma clave en el mismo instante: se responde 409, no 500.
+        if ((err as { code?: string }).code === 'ER_DUP_ENTRY') throw new HttpError(409, 'Esta cotización ya se usó para otro pedido.');
+        throw err;
+      }
       await event(conn, rideId, 'SOLICITANTE', input.passengerId, 'RIDE_REQUESTED');
       const [rows] = await conn.query<RowDataPacket[]>('SELECT * FROM rides WHERE id = ?', [rideId]);
       return { ride: toRideView(rows[0]), otpCode, idempotent: false };

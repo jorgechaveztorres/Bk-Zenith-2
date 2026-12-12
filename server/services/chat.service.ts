@@ -90,9 +90,18 @@ export class ChatService {
 
     let notice: PendingNotice | null = null;
     const view = await withTransaction(async (conn) => {
+      // Primero el candado de la fila del pedido (los mensajes de un mismo pedido van en fila) y luego una
+      // lectura simple de idempotency_keys. Antes era al revés, con FOR UPDATE sobre una clave inexistente:
+      // eso toma un candado de hueco y dos mensajes a la vez se trababan (ER_LOCK_DEADLOCK -> 500).
+      const [rideRows] = await conn.query<RowDataPacket[]>(
+        'SELECT passenger_id, driver_id, status, completed_at, updated_at FROM rides WHERE id = ? FOR UPDATE', [rideId]
+      );
+      const r = rideRows[0];
+      if (!r) throw new HttpError(404, 'Pedido no encontrado.');
+
       if (idemKey) {
         const [idem] = await conn.query<RowDataPacket[]>(
-          'SELECT resource_id, payload_hash FROM idempotency_keys WHERE idem_key = ? FOR UPDATE', [idemKey]
+          'SELECT resource_id, payload_hash FROM idempotency_keys WHERE idem_key = ?', [idemKey]
         );
         if (idem[0]) {
           if (idem[0].payload_hash !== payloadHash) throw new HttpError(409, 'Esta solicitud ya se usó para otro mensaje.');
@@ -100,12 +109,6 @@ export class ChatService {
           if (rows[0]) return toView(rows[0]);
         }
       }
-
-      const [rideRows] = await conn.query<RowDataPacket[]>(
-        'SELECT passenger_id, driver_id, status, completed_at, updated_at FROM rides WHERE id = ? FOR UPDATE', [rideId]
-      );
-      const r = rideRows[0];
-      if (!r) throw new HttpError(404, 'Pedido no encontrado.');
       const ride: RideParties = {
         passengerId: String(r.passenger_id), driverId: r.driver_id ? String(r.driver_id) : null,
         status: String(r.status), completedAt: r.completed_at ?? null, updatedAt: r.updated_at ?? null,
@@ -132,10 +135,15 @@ export class ChatService {
       const insertId = (ins as { insertId: number }).insertId;
 
       if (idemKey) {
-        await conn.execute(
-          `INSERT INTO idempotency_keys (idem_key, user_id, scope, resource_id, payload_hash) VALUES (?, ?, 'CHAT_MESSAGE', ?, ?)`,
-          [idemKey, userId, String(insertId), payloadHash]
-        );
+        try {
+          await conn.execute(
+            `INSERT INTO idempotency_keys (idem_key, user_id, scope, resource_id, payload_hash) VALUES (?, ?, 'CHAT_MESSAGE', ?, ?)`,
+            [idemKey, userId, String(insertId), payloadHash]
+          );
+        } catch (err) {
+          if ((err as { code?: string }).code === 'ER_DUP_ENTRY') throw new HttpError(409, 'Esta solicitud ya se usó para otro mensaje.');
+          throw err;
+        }
       }
 
       const counterpartId = isPassenger ? ride.driverId : ride.passengerId;

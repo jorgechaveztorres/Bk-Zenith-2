@@ -103,8 +103,11 @@ export class SosService {
     let isNewReport = false;
     const view = await withTransaction(async (conn) => {
       if (idemKey) {
+        // Candado en la fila del usuario y lectura simple de la clave (sin FOR UPDATE sobre una clave
+        // inexistente, que toma un candado de hueco y traba reportes simultáneos).
+        await conn.query('SELECT id FROM users WHERE id = ? FOR UPDATE', [userId]);
         const [idem] = await conn.query<RowDataPacket[]>(
-          'SELECT resource_id, payload_hash FROM idempotency_keys WHERE idem_key = ? FOR UPDATE', [idemKey]
+          'SELECT resource_id, payload_hash FROM idempotency_keys WHERE idem_key = ?', [idemKey]
         );
         if (idem[0]) {
           if (idem[0].payload_hash !== payloadHash) throw new HttpError(409, 'Esta solicitud ya se usó para otro reporte.');
@@ -137,10 +140,15 @@ export class SosService {
       const insertId = (ins as { insertId: number }).insertId;
 
       if (idemKey) {
-        await conn.execute(
-          `INSERT INTO idempotency_keys (idem_key, user_id, scope, resource_id, payload_hash) VALUES (?, ?, 'SOS_EVENT', ?, ?)`,
-          [idemKey, userId, String(insertId), payloadHash]
-        );
+        try {
+          await conn.execute(
+            `INSERT INTO idempotency_keys (idem_key, user_id, scope, resource_id, payload_hash) VALUES (?, ?, 'SOS_EVENT', ?, ?)`,
+            [idemKey, userId, String(insertId), payloadHash]
+          );
+        } catch (err) {
+          if ((err as { code?: string }).code === 'ER_DUP_ENTRY') throw new HttpError(409, 'Esta solicitud ya se usó para otro reporte.');
+          throw err;
+        }
       }
       if (rideIdStr) await rideEvent(conn, rideIdStr, userRole, userId, `SOS_${type}`);
 
