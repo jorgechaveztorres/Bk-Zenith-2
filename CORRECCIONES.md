@@ -21,8 +21,14 @@ Este archivo está escrito para dárselo tal cual a tu Claude constructor.
 | 6 | Espera de ruta cobrada dos veces o sin haber llegado | `d86e5d8` | `server/services/zenith-route.service.ts` | **nuevo** |
 | 7 | Propinas mínimas o sin confirmar regalan puntos y viajes gratis | `8867c5b` | `server/services/tip.service.ts` (+ `scripts/sim/al-limite.ts`) | **nuevo** |
 | 8 | Pedido de comida con una cotización que no sale del restaurante | `f009a73` | `server/routes/restaurants.routes.ts` | **nuevo** |
+| 9 | Una cotización sirve para otro pedido tras cancelar | `7ee6441` | `server/services/ride.service.ts` + **migración 032** | **nuevo** |
+| 10 | Viajes fuera de la ciudad (Trujillo–Lima) | `7ce3c14` | `server/services/{geo,ride,scheduled-taxi}.service.ts`, `server/routes/{pricing,taxi}.routes.ts` | **nuevo** |
+| 11 | Reserva de taxi con latitud 999 da "Error del servidor" | `1fa62fc` | `server/services/scheduled-taxi.service.ts` | **nuevo** |
+| 12 | JSON roto da "Error del servidor" | `f119928` | `server/middlewares/error.middleware.ts` | **nuevo** |
+| 13 | GPS falso: salto de 10 km en un segundo | `f2ff5de` | `server/services/driver.service.ts` (+ simulador y 5 pruebas por módulo) | **nuevo** |
+| 14 | Claves equivocadas desde muchas IPs | `0df6ea5` | `server/services/auth.service.ts` + **migración 033** (+ `scripts/sim/al-limite.ts`) | **nuevo** |
 
-Ninguna corrección necesita migración de base de datos. La 2 y la 7 usan valores opcionales de `app_settings` (abajo); si no existen, se usan los valores por defecto.
+Las correcciones 9 y 14 traen migración: `database/migrations/032_quote_once.sql` y `database/migrations/033_login_lock.sql`. Las dos se pueden correr más de una vez sin daño. **Córrelas en producción antes de subir el código de la 9 y la 14**: el código de la 14 lee columnas nuevas y sin la migración el login daría error. Las demás no tocan la base. La 2, la 7, la 13 y la 14 usan valores opcionales de `app_settings` (abajo); si no existen, se usan los valores por defecto.
 
 ## Cómo correr el simulador
 
@@ -160,10 +166,60 @@ El primer informe decía que el contador de intentos del código de "olvidé mi 
 
 ---
 
+## Fallas medias y bajas
+
+### 9. Una cotización sirve para otro pedido tras cancelar (`7ee6441`)
+
+- **Síntoma:** el cliente pedía, cancelaba y volvía a pedir con la misma cotización (otra clave de reintento). El precio quedaba congelado aunque la demanda hubiera subido.
+- **Causa:** `requestRide` solo miraba la clave de reintento (`idempotency_keys`), no si la cotización ya tenía un pedido.
+- **Cambio (`server/services/ride.service.ts`):** antes de crear el pedido se busca `rides.quote_id`; si ya existe → 409 "Esta cotización ya se usó. Vuelve a cotizar." Los reintentos con la misma clave siguen devolviendo el mismo pedido, como antes.
+- **Migración 032:** índice `idx_rides_quote_id` para que esa búsqueda sea instantánea.
+- **Para la app:** si la app vuelve a pedir tras cancelar, tiene que cotizar de nuevo (si hoy reusa la cotización, mostrará el mensaje).
+- **Prueba (escena C):** "una cotización ya usada no sirve para un segundo pedido (precio congelado)" en PASS.
+
+### 10. Viajes fuera de la ciudad (`7ce3c14`)
+
+- **Síntoma:** se cotizaba un envío en moto de Trujillo a Lima (560 km, S/ 986) y un taxi al mismo destino.
+- **Causa:** la cotización no revisaba la cobertura.
+- **Cambio:** nueva función `coverageProblem()` en `server/services/geo.service.ts`: el recojo tiene que estar en una ciudad del catálogo (`server/config/cities.config.ts`) y el destino en la **misma** ciudad. Se decide solo por coordenadas (el texto de la dirección lo escribe el cliente). Se aplica en `POST /api/pricing/quote`, `POST /api/taxi/quote`, `requestRide` y la reserva de taxi → 400 "Por ahora solo hacemos viajes dentro de Trujillo…".
+- **Ojo:** el catálogo incluye zonas hasta 50 km del centro (Huanchaco, Moche, Salaverry cuentan como Trujillo). Si algún día quieres viajes interurbanos, este es el lugar a cambiar.
+- **Prueba (escena C):** las dos líneas "Trujillo a Lima … fuera de cobertura" en PASS.
+
+### 11. Reserva de taxi con latitud 999 (`1fa62fc`)
+
+- **Síntoma:** `POST /api/taxi/schedule` con latitud 999 daba "Error del servidor" (500).
+- **Cambio (`server/services/scheduled-taxi.service.ts`):** las coordenadas se convierten a número y se revisa el rango (latitud ±90, longitud ±180) → 400 "Ubicaciones inválidas."
+- **Prueba (escena I):** "reservar un taxi con latitud 999 se rechaza" en PASS.
+
+### 12. JSON roto (`f119928`)
+
+- **Síntoma:** un cuerpo JSON mal escrito daba "Error del servidor" (500) en cualquier ruta, por ejemplo el login.
+- **Cambio (`server/middlewares/error.middleware.ts`):** los errores del lector de JSON de Express se responden 400 "Los datos enviados no tienen un formato válido." (413 si es demasiado grande).
+- **Prueba (escena I):** "un cuerpo JSON roto: 400" y el resumen "ninguna llamada terminó en error del servidor (500)" en PASS.
+
+### 13. GPS falso (`f2ff5de`)
+
+- **Síntoma:** un motorizado en Huanchaco mandaba la Plaza de Armas al segundo siguiente y el servidor lo aceptaba, así que recibía pedidos de la Plaza.
+- **Cambio (`server/services/driver.service.ts`, `updatePresence`):** se compara con la última posición guardada y el tiempo que pasó. Si el salto es de 1 km o más **y** la velocidad sería mayor a 180 km/h → 400 "Tu ubicación saltó X km en Y segundos…" y la posición no se guarda. Saltos cortos (ruido normal del GPS) no cuentan, y tras un rato sin GPS el salto se permite (10 km después de 4 minutos, por ejemplo).
+- **Ajustes en `app_settings`:** `gps_max_speed_kmh` (180) y `gps_min_jump_km` (1).
+- **Pruebas:** el simulador y 5 pruebas por módulo movían al motorizado de un punto a otro al instante. Ahora el simulador "simula el viaje" (corre hacia atrás su último GPS lo que tardaría una moto), y `test-cancellation`, `test-sos-delivery-driver`, `test-sos-taxi-driver` y `test-sos-taxi-passenger` apagan el freno solo mientras corren (`gps_max_speed_kmh = 100000`) y lo borran al terminar. Estos cambios son solo de pruebas; no los lleves a producción.
+- **Prueba (escena G):** "un salto de GPS de 10 km en un segundo (GPS falso) se rechaza" en PASS.
+
+### 14. Claves equivocadas desde muchas IPs (`0df6ea5`)
+
+- **Síntoma:** el límite de 30 intentos es por IP; con datos móviles un atacante cambia de IP y prueba claves sin freno.
+- **Cambio (`server/services/auth.service.ts`, `login`):** se cuentan las claves equivocadas seguidas de cada cuenta, vengan de donde vengan. A las 10 se bloquea el ingreso con clave por 15 minutos (423 "Por seguridad bloqueamos el ingreso…"); mientras dura, ni la clave correcta entra. El conteo vuelve a cero al entrar bien o si pasan 15 minutos sin errores. Recuperar la clave por WhatsApp o correo quita el bloqueo al momento.
+- **Migración 033:** columnas `users.failed_logins`, `users.last_failed_login_at`, `users.login_locked_until`.
+- **Ajustes en `app_settings`:** `login_max_failures` (10) y `login_lock_minutes` (15).
+- **Decisión de negocio, a revisar por Kike:** alguien que conozca un celular puede bloquear 15 minutos el ingreso de esa persona a propósito. La salida es recuperar la clave por WhatsApp. Si molesta, sube `login_max_failures`.
+- **Prueba (escena L):** "40 claves equivocadas desde 40 IPs distintas: la cuenta se protege", "ni la clave correcta entra" y "el dueño recupera su clave por WhatsApp y vuelve a entrar" en PASS.
+
+---
+
 ## Resultado en esta rama
 
 - Día normal: 134 OK, 0 fallas.
 - Trujillo: 45 OK, 0 fallas.
-- Al límite: 96 PASS, 8 FAIL (al empezar 75 / 28). Las 8 que quedan son las medias y bajas que aún no se tocan: cotización reusable tras cancelar, cobertura Trujillo–Lima (moto y taxi), GPS falso de 10 km, bloqueo de cuenta por claves desde muchas IPs, JSON roto y latitud 999 (estas dos dan 500).
+- Al límite: 106 PASS, 0 FAIL (al empezar 75 / 28; se agregaron 2 pruebas del bloqueo de cuenta).
 - `scripts/test-zenith-route-mysql.ts`: 25 OK, 0 fallas.
-- `scripts/test-tips-mysql.ts`, `scripts/test-wallet-mysql.ts` y `scripts/test-food-mysql.ts` ya fallaban antes de estos cambios (usan el registro y el GPS viejos), así que la verificación real de esas partes es el simulador.
+- Pruebas por módulo: mismo resultado que antes de estas correcciones. `test-tips`, `test-wallet`, `test-food`, `test-auth` y otras ya fallaban antes (usan el registro y el GPS viejos), así que la verificación real de esas partes es el simulador. `test-sos-taxi-driver` tiene una línea que a veces falla por tiempos ("el ciclo de despacho detecta que venció la búsqueda"), también antes de estos cambios.
