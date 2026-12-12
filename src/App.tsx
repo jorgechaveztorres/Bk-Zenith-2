@@ -86,8 +86,11 @@ export default function App() {
 
   const isDriver = user?.role === 'driver';
   // Migración 031: sin identidad verificada (DNI + celular + fotos) no se usa la app. El admin no pasa por aquí.
+  // Cliente con fotos en revisión (SUBMITTED) también espera la aprobación. El motorizado en revisión sí entra
+  // para enviar sus documentos, pero el servidor no lo deja conectarse hasta que lo aprueben.
   const needsIdentity = Boolean(user && !user.isAdmin && (
     !user.hasDni || !user.phoneVerified || user.identityStatus === 'INCOMPLETE' || user.identityStatus === 'REJECTED'
+    || (!isDriver && user.identityStatus === 'SUBMITTED')
   ));
 
   const handleSwitchRole = async () => {

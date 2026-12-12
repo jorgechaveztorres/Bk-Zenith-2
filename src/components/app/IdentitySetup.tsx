@@ -5,7 +5,7 @@
  * Sin esto no hay pedidos. Las fotos solo las ve el administrador: aquí no se muestran.
  */
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Camera, Loader2, ShieldCheck, IdCard, Phone, KeyRound, LogOut } from 'lucide-react';
+import { CheckCircle2, Camera, Loader2, ShieldCheck, IdCard, Phone, KeyRound, LogOut, Hourglass } from 'lucide-react';
 import { AuthApi, IdentityApi, PHOTO_FIELD_BY_KIND } from '../../api/endpoints';
 import { errorMessage } from '../../api/http';
 import type { ApiIdentity, IdentityDocKind } from '../../api/types';
@@ -63,6 +63,39 @@ export default function IdentitySetup({ onDone }: { onDone: () => void }) {
       <Card>
         {error ? <ErrorText text={error} /> : <Loader2 className="animate-spin text-primary mx-auto" />}
       </Card>
+    );
+  }
+
+  // Cliente con todo enviado: espera la aprobación del admin. No hay formulario.
+  if (identity.complete && identity.status === 'SUBMITTED' && identity.role !== 'driver') {
+    const refresh = () => run('refresh', async () => {
+      const [next, me] = await Promise.all([IdentityApi.status(), AuthApi.me()]);
+      setIdentity(next);
+      if (me.identityStatus === 'APPROVED') onDone();
+      else setInfo('Todavía está en revisión. Vuelve a revisar más tarde.');
+    });
+    return (
+      <div className="space-y-4">
+        <Card>
+          <div className="flex items-center gap-3">
+            <Hourglass className="text-primary shrink-0" size={28} />
+            <div>
+              <h2 className="text-lg font-bold text-on-surface">Tu identidad está en revisión</h2>
+              <p className="text-xs text-muted-light">Tus fotos ya llegaron. Podrás pedir cuando el administrador las apruebe.</p>
+            </div>
+          </div>
+          <p className="flex items-center gap-2 text-sm text-on-surface">
+            <CheckCircle2 size={18} className="text-primary" />
+            DNI {identity.dniMasked} y celular {identity.phoneMasked} verificados
+          </p>
+          {info && <p className="text-xs text-primary">{info}</p>}
+          <PrimaryButton type="button" busy={busy === 'refresh'} onClick={() => void refresh()}>Actualizar</PrimaryButton>
+        </Card>
+        <ErrorText text={error} />
+        <button type="button" onClick={() => void AuthApi.logout()} className="w-full flex items-center justify-center gap-2 text-xs text-on-primary/70 py-2">
+          <LogOut size={14} /> Salir
+        </button>
+      </div>
     );
   }
 

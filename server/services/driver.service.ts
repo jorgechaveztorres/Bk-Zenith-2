@@ -69,7 +69,7 @@ export class DriverService {
       if (wantsOnline) {
         if (p.is_blocked) throw new HttpError(403, 'Tu cuenta está bloqueada.');
         if (p.status !== 'APPROVED') throw new HttpError(403, 'Tus documentos aún no están aprobados.');
-        await assertDriverIdentity(conn, driverId);
+        await assertDriverIdentity(conn, driverId, { requireApproved: true });
         if (Number(p.suspended)) throw new HttpError(403, 'Tu cuenta está suspendida temporalmente.');
         if (await WalletService.isBlockedByDebt(conn, driverId)) {
           throw new HttpError(403, 'Tienes una deuda de comisión pendiente. Recarga por Yape para seguir conectado.');

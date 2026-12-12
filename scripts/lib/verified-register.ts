@@ -1,7 +1,8 @@
 /**
  * Ayuda para las pruebas con MySQL: desde la migración 031 el registro es con DNI +
  * celular verificado por WhatsApp, y sin fotos de verificación no se puede pedir.
- * Registra por el flujo real (código WhatsApp simulado) y marca las fotos como subidas.
+ * Registra por el flujo real (código WhatsApp simulado) marca las fotos como subidas y la identidad como APROBADA
+ * (sin aprobación del admin no se puede pedir ni conectarse).
  */
 import { setWhatsappSender } from '../../server/services/whatsapp.service';
 import { requiredDocs } from '../../server/services/identity.service';
@@ -27,7 +28,7 @@ export const registerVerified = async (call: Call, email: string | null, phone: 
     for (const k of kinds) {
       await pool.query('INSERT IGNORE INTO identity_documents (user_id, kind, file_path) VALUES (?, ?, ?)', [id, k, `${id}/prueba-${k}.jpg`]);
     }
-    await pool.query(`UPDATE users SET identity_status = 'SUBMITTED' WHERE id = ?`, [id]);
+    await pool.query(`UPDATE users SET identity_status = 'APPROVED' WHERE id = ?`, [id]);
   }
   return r;
 };

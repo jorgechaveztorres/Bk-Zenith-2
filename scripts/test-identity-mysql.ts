@@ -163,7 +163,7 @@ const main = async () => {
     check('entra con la clave nueva', r.status === 200, r.json);
 
     nextIp();
-    console.log('5) Sin fotos no hay pedido; con fotos sí');
+    console.log('5) Sin fotos no hay pedido; con fotos queda en revisión (tampoco pide)');
     r = await order(cli.token);
     check('pedido bloqueado sin fotos', r.status === 403 && /DNI/.test(String(r.json.message)), r.json);
     r = await upload(cli.token, ['dniFront', 'plate']);
@@ -174,9 +174,7 @@ const main = async () => {
     check('DNI + selfie: enviado a revisión', r.json.identity?.status === 'SUBMITTED' && r.json.identity?.complete === true, r.json);
     check('el DNI sale enmascarado', r.json.identity?.dniMasked === '****0001', r.json.identity);
     r = await order(cli.token);
-    check('con identidad completa ya puede pedir', r.status === 201, r.json);
-    const ride1 = String(r.json.ride?.id);
-    check('el cliente no ve teléfono del motorizado', r.json.ride?.driverPhone === null && 'driverPlate' in (r.json.ride || {}), r.json.ride);
+    check('en revisión no puede pedir', r.status === 403 && /en revisión/.test(String(r.json.message)), r.json);
 
     nextIp();
     console.log('6) Fotos: solo el admin');
@@ -192,6 +190,10 @@ const main = async () => {
     check('admin lista verificaciones pendientes', r.status === 200 && (r.json.items as J[]).some((i) => i.userId === cli.id), r.json);
     r = await call('POST', `/identity/admin/${cli.id}/review`, admToken, { approve: true });
     check('admin aprueba identidad', r.status === 200, r.json);
+    r = await order(cli.token);
+    check('aprobado ya puede pedir', r.status === 201, r.json);
+    const ride1 = String(r.json.ride?.id);
+    check('el cliente no ve teléfono del motorizado', r.json.ride?.driverPhone === null && 'driverPlate' in (r.json.ride || {}), r.json.ride);
 
     nextIp();
     console.log('7) Cancelaciones: 2 = alerta, 3 en el día = bloqueo 24 h');
@@ -212,6 +214,7 @@ const main = async () => {
     console.log('8) 5 cancelaciones en la semana = bloqueo definitivo + lista negra');
     const ban = await register(PH.ban, DNI.ban, 'Cliente Lista Negra', 'CLIENTE');
     await upload(ban.token, ['dniFront', 'selfieDni']);
+    await pool.query(`UPDATE users SET identity_status = 'APPROVED' WHERE id = ?`, [ban.id]);
     for (let i = 0; i < 4; i++) {
       await pool.query(
         `INSERT INTO cancellation_events (id, ride_id, user_id, actor_role, status_before, created_at) VALUES (UUID(), 'x', ?, 'SOLICITANTE', 'SEARCHING_DRIVER', NOW(3) - INTERVAL 3 DAY)`,
@@ -240,7 +243,11 @@ const main = async () => {
     r = await upload(drv.token, ['dniBack', 'plate']);
     check('con DNI atrás y placa: completo', r.json.identity?.status === 'SUBMITTED', r.json);
     r = await call('POST', '/rides/driver/presence', drv.token, { lat: -8.1150, lng: -79.0300, online: true });
-    check('ya se conecta', r.status === 200 && r.json.status === 'AVAILABLE', r.json);
+    check('en revisión no se conecta', r.status === 403 && /en revisión/.test(String(r.json.message)), r.json);
+    r = await call('POST', `/identity/admin/${drv.id}/review`, admToken, { approve: true });
+    check('admin aprueba al motorizado', r.status === 200, r.json);
+    r = await call('POST', '/rides/driver/presence', drv.token, { lat: -8.1150, lng: -79.0300, online: true });
+    check('aprobado ya se conecta', r.status === 200 && r.json.status === 'AVAILABLE', r.json);
 
     // cli2 (otro cliente verificado) pide y el motorizado lo atiende.
     await pool.query('UPDATE users SET blocked_until = NULL, cancel_count_today = 0 WHERE id = ?', [cli.id]);
@@ -283,6 +290,11 @@ const main = async () => {
     r = await call('POST', '/identity/phone/verify', legacy, { dni: DNI.cli2, phone: PH.cli2, code: inbox.get(PH.cli2) });
     check('DNI + celular verificados', r.status === 200 && r.json.identity?.phoneVerified === true && r.json.identity?.hasDni === true, r.json);
     await upload(legacy, ['dniFront', 'selfieDni']);
+    r = await order(legacy);
+    check('con fotos enviadas queda en revisión', r.status === 403 && /en revisión/.test(String(r.json.message)), r.json);
+    const [lg] = await pool.query<import('mysql2').RowDataPacket[]>('SELECT id FROM users WHERE email = ?', [LEGACY_EMAIL]);
+    r = await call('POST', `/identity/admin/${lg[0].id}/review`, admToken, { approve: true });
+    check('admin aprueba la cuenta antigua', r.status === 200, r.json);
     r = await order(legacy);
     check('ya puede pedir', r.status === 201, r.json);
   } finally {

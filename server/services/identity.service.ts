@@ -221,13 +221,25 @@ export const assertCanOrder = async (conn: Exec, userId: string): Promise<void> 
   if (u.identity_status === 'REJECTED') {
     throw new HttpError(403, `Tu verificación fue rechazada${u.identity_rejection_reason ? `: ${u.identity_rejection_reason}` : ''}. Vuelve a subir tus fotos.`);
   }
-  if (u.identity_status !== 'SUBMITTED' && u.identity_status !== 'APPROVED') {
+  if (u.identity_status === 'SUBMITTED') {
+    throw new HttpError(403, IN_REVIEW_ORDER);
+  }
+  if (u.identity_status !== 'APPROVED') {
     throw new HttpError(403, 'Antes de pedir, sube tu foto de DNI y tu selfie con el DNI.');
   }
 };
 
-/** Motorizado: sin identidad completa no puede enviar documentos ni conectarse. */
-export const assertDriverIdentity = async (exec: Exec, driverId: string): Promise<void> => {
+/** Mensajes cuando las fotos ya llegaron pero el admin aún no aprueba. */
+export const IN_REVIEW_ORDER = 'Tu identidad está en revisión. Podrás pedir cuando el administrador la apruebe.';
+const IN_REVIEW_ONLINE = 'Tu identidad está en revisión. Podrás conectarte cuando el administrador la apruebe.';
+
+/**
+ * Motorizado: sin identidad completa no puede enviar documentos.
+ * Para conectarse (requireApproved) además la identidad debe estar APROBADA por el admin.
+ */
+export const assertDriverIdentity = async (
+  exec: Exec, driverId: string, opts: { requireApproved?: boolean } = {}
+): Promise<void> => {
   const u = await loadUser(exec, driverId);
   const uploaded = await uploadedKinds(exec, driverId);
   if (!u.dni || Number(u.phone_verified) !== 1) {
@@ -237,6 +249,7 @@ export const assertDriverIdentity = async (exec: Exec, driverId: string): Promis
     throw new HttpError(403, 'Primero sube tus fotos de verificación: DNI adelante y atrás, selfie con DNI y moto con placa.');
   }
   if (u.identity_status === 'REJECTED') throw new HttpError(403, 'Tu verificación de identidad fue rechazada. Vuelve a subir tus fotos.');
+  if (opts.requireApproved && u.identity_status !== 'APPROVED') throw new HttpError(403, IN_REVIEW_ONLINE);
 };
 
 // ---------------------------------------------------------------- Bloqueo definitivo (lista negra)
