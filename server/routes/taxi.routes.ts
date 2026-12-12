@@ -8,7 +8,7 @@ import { Router, Request, Response } from 'express';
 import type { RowDataPacket } from 'mysql2/promise';
 import { requireSession, requireAppRole, SessionRequest } from '../middlewares/session.middleware';
 import { getPool } from '../config/mysql';
-import { calculateServerQuote, verifyQuoteSignature, ServerQuoteResult } from '../services/pricing.service';
+import { calculateServerQuote, verifyQuoteSignature, ServerQuoteResult, taxiDistanceProblem } from '../services/pricing.service';
 import { getNumberSetting } from '../services/settings.service';
 import { RideService } from '../services/ride.service';
 import { HttpError } from '../services/http-error';
@@ -79,6 +79,10 @@ router.post('/quote', handle(async (req) => {
     pendingOrders, availableDrivers,
     serviceType: 'TAXI',
   });
+  if (quote.outOfCity) {
+    const tooFar = await taxiDistanceProblem(quote.distance);
+    if (tooFar) throw new HttpError(400, tooFar);
+  }
   return { quote };
 }));
 

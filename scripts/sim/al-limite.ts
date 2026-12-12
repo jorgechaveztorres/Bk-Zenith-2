@@ -18,6 +18,8 @@ import { setWhatsappSender } from '../../server/services/whatsapp.service';
 import { DispatchService } from '../../server/services/dispatch.service';
 import { WaitEscalationService } from '../../server/services/wait-escalation.service';
 import { ScheduledTaxiService } from '../../server/services/scheduled-taxi.service';
+import { getPool } from '../../server/config/mysql';
+import { clearSettingsCache } from '../../server/services/settings.service';
 import { guard, Logbook, P, north, meters, sleep, startWorld, type Bot, type J, type Pt, type World } from './kit';
 
 guard();
@@ -281,6 +283,32 @@ const main = async () => {
     for (const [n, la, lo] of taxiFuera) {
       r = await cC.call('POST', '/taxi/quote', { originLat: P.plaza.lat, originLng: P.plaza.lng, destLat: la, destLng: lo, originAddress: 'Plaza', destAddress: n });
       check(`un taxi de Trujillo a ${n} se acepta (sale de la ciudad)`, r.status === 200, { status: r.status, msg: r.json.message, precio: r.json.quote?.totalFare });
+    }
+    // Tarifa fuera de la ciudad: sin el techo de S/ 120 de la ciudad, y con tope de km si el dueño lo fija.
+    r = await cC.call('POST', '/taxi/quote', { originLat: P.plaza.lat, originLng: P.plaza.lng, destLat: LIMA.lat, destLng: LIMA.lng, originAddress: 'Plaza', destAddress: 'Lima' });
+    check('el taxi de Trujillo a Lima sale marcado como fuera de la ciudad y no se corta en S/ 120', r.json.quote?.outOfCity === true && Number(r.json.quote?.normalFare) > 120, { fuera: r.json.quote?.outOfCity, tarifa: r.json.quote?.normalFare, km: r.json.quote?.distance });
+    r = await cC.call('POST', '/taxi/quote', { originLat: P.plaza.lat, originLng: P.plaza.lng, destLat: -8.0790, destLng: -79.1170, originAddress: 'Plaza', destAddress: 'Huanchaco' });
+    check('un taxi de la Plaza a Huanchaco no sale de la ciudad (tarifa de la ciudad)', r.status === 200 && r.json.quote?.outOfCity === false, { fuera: r.json.quote?.outOfCity, tarifa: r.json.quote?.normalFare });
+    {
+      // Valores de prueba, no de negocio: solo comprueban que los ajustes se aplican.
+      const pool = getPool();
+      const setS = async (k: string, v: string | null) => {
+        if (v === null) await pool.query('DELETE FROM app_settings WHERE setting_key = ?', [k]);
+        else await pool.query('INSERT INTO app_settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)', [k, v]);
+        clearSettingsCache();
+      };
+      r = await cC.call('POST', '/taxi/quote', { originLat: P.plaza.lat, originLng: P.plaza.lng, destLat: -8.4140, destLng: -78.7520, originAddress: 'Plaza', destAddress: 'Virú' });
+      const viruDefault = Number(r.json.quote?.normalFare);
+      await setS('taxi_out_price_km', '9');
+      r = await cC.call('POST', '/taxi/quote', { originLat: P.plaza.lat, originLng: P.plaza.lng, destLat: -8.4140, destLng: -78.7520, originAddress: 'Plaza', destAddress: 'Virú' });
+      check('el precio por km fuera de la ciudad (taxi_out_price_km) cambia la tarifa a Virú', Number(r.json.quote?.normalFare) > viruDefault, { antes: viruDefault, despues: r.json.quote?.normalFare });
+      await setS('taxi_out_price_km', null);
+      await setS('taxi_out_max_km', '300');
+      r = await cC.call('POST', '/taxi/quote', { originLat: P.plaza.lat, originLng: P.plaza.lng, destLat: LIMA.lat, destLng: LIMA.lng, originAddress: 'Plaza', destAddress: 'Lima' });
+      check('con un tope de 300 km fuera de la ciudad, el taxi a Lima se rechaza', r.status === 400, { status: r.status, msg: r.json.message });
+      r = await cC.call('POST', '/taxi/quote', { originLat: P.plaza.lat, originLng: P.plaza.lng, destLat: -8.4140, destLng: -78.7520, originAddress: 'Plaza', destAddress: 'Virú' });
+      check('con ese mismo tope, el taxi a Virú se acepta', r.status === 200, { status: r.status, msg: r.json.message });
+      await setS('taxi_out_max_km', null);
     }
     r = await cC.call('POST', '/taxi/quote', { originLat: P.plaza.lat, originLng: P.plaza.lng, destLat: -2.1900, destLng: -79.8900, originAddress: 'Plaza', destAddress: 'Guayaquil' });
     check('un taxi de Trujillo a Guayaquil (Ecuador) se rechaza: el destino está fuera del Perú', r.status === 400, { status: r.status, msg: r.json.message });

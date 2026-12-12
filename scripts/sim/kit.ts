@@ -115,6 +115,8 @@ export const startWorld = async (log: Logbook) => {
   }
   // El freno de GPS falso va con su valor normal (una prueba por módulo que se cortó pudo dejarlo apagado).
   await pool.query(`DELETE FROM app_settings WHERE setting_key = 'gps_max_speed_kmh'`);
+  // Los ajustes del taxi fuera de la ciudad parten sin valor (los fija el dueño); cada escena pone los suyos.
+  await pool.query(`DELETE FROM app_settings WHERE setting_key LIKE 'taxi\\_out\\_%'`);
   clearSettingsCache();
   // Nadie de corridas anteriores queda conectado: cada escena arma su propia flota.
   await pool.query(`UPDATE drivers_online SET status = 'OFFLINE' WHERE status <> 'BUSY'`);

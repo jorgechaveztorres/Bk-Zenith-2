@@ -16,9 +16,9 @@
 import type { RowDataPacket } from 'mysql2/promise';
 import { getPool } from '../config/mysql';
 import { HttpError } from './http-error';
-import { calculateServerQuote, calculateTaxiFare } from './pricing.service';
+import { calculateServerQuote, calculateTaxiFare, taxiDistanceProblem } from './pricing.service';
 import { getRouteProvider } from './routes.service';
-import { coverageProblem } from './geo.service';
+import { coverageProblem, taxiLeavesCity } from './geo.service';
 import { RideService } from './ride.service';
 import { localTaxiDemandSupply } from '../routes/taxi.routes';
 import { notify } from '../realtime/bus';
@@ -98,7 +98,12 @@ export class ScheduledTaxiService {
       { lat: input.originLat, lng: input.originLng },
       { lat: input.destLat, lng: input.destLng }
     );
-    const baseFare = await calculateTaxiFare(route.distanceKm, route.durationMinutes);
+    const leaves = taxiLeavesCity(input.originLat, input.originLng, input.destLat, input.destLng).leaves;
+    if (leaves) {
+      const tooFar = await taxiDistanceProblem(route.distanceKm);
+      if (tooFar) throw new HttpError(400, tooFar);
+    }
+    const baseFare = await calculateTaxiFare(route.distanceKm, route.durationMinutes, leaves);
     const maxPrice = Number((baseFare * MAX_SURGE_MULTIPLIER).toFixed(2));
 
     const id = `sched_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;

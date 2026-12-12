@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import { getRouteProvider } from './routes.service';
-import { resolveGeoMarketZone } from './geo.service';
+import { resolveGeoMarketZone, taxiLeavesCity } from './geo.service';
 import { getNumberSetting } from './settings.service';
 
 /** A qué flota/tarifa corresponde la cotización. No confundir con OrderType (ride.service.ts):
@@ -67,6 +67,8 @@ export interface ServerQuoteResult {
   pricingSeal: string; // HMAC SHA-256
   marketZone: MarketZone;
   status: DPEStatus;
+  /** Taxi cuyo destino queda fuera de la ciudad del recojo (tarifa fuera de la ciudad). No va en el sello. */
+  outOfCity?: boolean;
 }
 
 export interface PriceBreakdown {
@@ -156,8 +158,12 @@ export function calculateNormalFare(distanceKm: number): number {
  * Totalmente separada de calculateNormalFare() (moto): NO se toca esa tabla.
  * Parámetros ajustables desde app_settings sin recompilar (ver migración 018_taxi_module.sql):
  * taxi_fare_base, taxi_price_km, taxi_price_min, taxi_min, taxi_max.
+ *
+ * Viaje que sale de la ciudad (outOfCity = true): usa sus propios ajustes si existen y, si no, los de la ciudad:
+ * taxi_out_fare_base, taxi_out_price_km, taxi_out_price_min. El techo taxi_max (pensado para la ciudad) NO se aplica;
+ * su techo es taxi_out_max, y 0 o sin valor = sin techo. Los valores los fija el dueño (ver CORRECCIONES.md).
  */
-export async function calculateTaxiFare(distanceKm: number, durationMin: number): Promise<number> {
+export async function calculateTaxiFare(distanceKm: number, durationMin: number, outOfCity: boolean = false): Promise<number> {
   const base = await getNumberSetting('taxi_fare_base', 4.00);
   const perKm = await getNumberSetting('taxi_price_km', 1.30);
   const perMin = await getNumberSetting('taxi_price_min', 0.20);
@@ -166,8 +172,29 @@ export async function calculateTaxiFare(distanceKm: number, durationMin: number)
 
   const d = Math.max(0, distanceKm);
   const m = Math.max(0, durationMin);
+  if (outOfCity) {
+    const oBase = await getNumberSetting('taxi_out_fare_base', base);
+    const oKm = await getNumberSetting('taxi_out_price_km', perKm);
+    const oMin = await getNumberSetting('taxi_out_price_min', perMin);
+    const oMax = await getNumberSetting('taxi_out_max', 0);
+    const rawOut = oBase + d * oKm + m * oMin;
+    const capped = oMax > 0 ? Math.min(oMax, rawOut) : rawOut;
+    return Number(Math.max(min, capped).toFixed(2));
+  }
   const raw = base + d * perKm + m * perMin;
   return Number(Math.min(max, Math.max(min, raw)).toFixed(2));
+}
+
+/**
+ * Tope de distancia para los viajes en taxi que salen de la ciudad (app_settings taxi_out_max_km).
+ * 0 o sin valor = sin tope. Devuelve el mensaje para el cliente, o null si el viaje está dentro del tope.
+ */
+export async function taxiDistanceProblem(distanceKm: number): Promise<string | null> {
+  const maxKm = await getNumberSetting('taxi_out_max_km', 0);
+  if (maxKm > 0 && distanceKm > maxKm) {
+    return `Este viaje tiene ${Math.round(distanceKm)} km y por ahora el máximo para salir de la ciudad es ${Math.round(maxKm)} km.`;
+  }
+  return null;
 }
 
 /**
@@ -403,7 +430,9 @@ export async function calculateServerQuote(params: ServerQuoteParams): Promise<S
   // calculateNormalFare() NO se toca: solo se decide cuál de las dos funciones usar.
   const serviceType: ServiceType = params.serviceType === 'TAXI' ? 'TAXI' : 'MOTO_DELIVERY';
   const pricingVersion = serviceType === 'TAXI' ? 'TAXI_V1' : 'DPE_V2';
-  const normalFare = serviceType === 'TAXI' ? await calculateTaxiFare(distance, duration) : calculateNormalFare(distance);
+  // Taxi que sale de la ciudad: tarifa fuera de la ciudad (sin el techo de la ciudad). La moto nunca sale.
+  const outOfCity = serviceType === 'TAXI' && taxiLeavesCity(params.originLat, params.originLng, params.destLat, params.destLng).leaves;
+  const normalFare = serviceType === 'TAXI' ? await calculateTaxiFare(distance, duration, outOfCity) : calculateNormalFare(distance);
 
   // 4. Multiplicador Dinámico
   const pendingOrders = params.pendingOrders !== undefined ? params.pendingOrders : 1;
@@ -465,7 +494,8 @@ export async function calculateServerQuote(params: ServerQuoteParams): Promise<S
     expiresAt,
     pricingSeal,
     marketZone,
-    status: dynamicEval.status
+    status: dynamicEval.status,
+    outOfCity
   };
 }
 
