@@ -402,8 +402,10 @@ export function buildSupplyQueryFilters(
  * Devuelve null si el viaje está dentro de la cobertura, o el mensaje para el cliente si no.
  */
 export function coverageProblem(oLat: number, oLng: number, dLat: number, dLng: number): string | null {
-  const o = CityCatalog.findByBoundingBox(oLat, oLng);
-  const d = CityCatalog.findByBoundingBox(dLat, dLng);
+  // Solo cuentan las ciudades en operación (services en cities.config.ts). Lima, Arequipa, etc. siguen en el
+  // catálogo para las zonas de precio, pero no aceptan pedidos hasta que se enciendan sus servicios.
+  const o = CityCatalog.findOperatingCity(oLat, oLng, 'MOTO');
+  const d = CityCatalog.findOperatingCity(dLat, dLng, 'MOTO');
   if (!o) return 'Por ahora no atendemos en esa zona de recojo.';
   if (!d || d.code !== o.code) return `Por ahora solo hacemos viajes dentro de ${o.name}. El destino está fuera de la cobertura.`;
   return null;
