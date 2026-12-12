@@ -15,8 +15,14 @@ Este archivo está escrito para dárselo tal cual a tu Claude constructor.
 | 2 | Propina sin tope y "por la app" sin cobro | `4bcc7b5` | `server/services/tip.service.ts` (+ `scripts/test-tips-mysql.ts`) | **nuevo** |
 | 3 | Número de operación de Yape repetido | `089d1b0` | `server/services/topup.service.ts` (+ `scripts/test-wallet-mysql.ts`) | **nuevo** |
 | — | Límite de intentos del código de recuperación | `1c6adda` | ninguno (solo el simulador) | falsa alarma, nada que trasladar |
+| 4 | Un motorizado recibe su propio pedido | `8ae1c4e` | `server/services/dispatch.service.ts` | **nuevo** |
+| 5a | Ruta agrupada ofrecida a quien la pidió o a un motorizado con deuda | `b2df477` | `server/services/zenith-route.service.ts` | **nuevo** |
+| 5b | Paradas de ruta marcadas lejos, parada inexistente, ruta "completada" en 0 s | `b749354` | `server/services/zenith-route.service.ts` (+ `scripts/test-zenith-route-mysql.ts`) | **nuevo** |
+| 6 | Espera de ruta cobrada dos veces o sin haber llegado | `d86e5d8` | `server/services/zenith-route.service.ts` | **nuevo** |
+| 7 | Propinas mínimas o sin confirmar regalan puntos y viajes gratis | `8867c5b` | `server/services/tip.service.ts` (+ `scripts/sim/al-limite.ts`) | **nuevo** |
+| 8 | Pedido de comida con una cotización que no sale del restaurante | `f009a73` | `server/routes/restaurants.routes.ts` | **nuevo** |
 
-Ninguna corrección necesita migración de base de datos. La 2 usa dos valores opcionales de `app_settings` (abajo).
+Ninguna corrección necesita migración de base de datos. La 2 y la 7 usan valores opcionales de `app_settings` (abajo); si no existen, se usan los valores por defecto.
 
 ## Cómo correr el simulador
 
@@ -100,9 +106,64 @@ El primer informe decía que el contador de intentos del código de "olvidé mi 
 
 ---
 
+## Fallas altas
+
+### 4. Un motorizado recibe su propio pedido (`8ae1c4e`)
+
+- **Síntoma:** un motorizado conectado que hace un pedido se lo ofrecen a él mismo; al "entregárselo" gana +15 puntos de premio.
+- **Causa:** la consulta de candidatos de `DispatchService.runDispatchCycle` no excluía al cliente del pedido.
+- **Cambio (`server/services/dispatch.service.ts`):** se agrega `AND d.driver_id <> ?` con `ride.passenger_id` en la consulta de candidatos (el parámetro va antes de `rideId`).
+- **Prueba (al-limite.ts, escena G):** "un motorizado que hace un pedido no recibe su propio pedido" en PASS.
+
+### 5a. Ruta agrupada ofrecida a quien la pidió o a un motorizado con deuda (`b2df477`)
+
+- **Síntoma:** la ruta agrupada se le ofrecía al mismo motorizado que la pidió y a uno bloqueado por deuda.
+- **Causa:** `ZenithRouteService.offerNext` tiene su propia consulta de candidatos y no repetía los filtros del despacho normal.
+- **Cambio (`server/services/zenith-route.service.ts`, `offerNext`):** se lee `requester_id` de la ruta y la consulta agrega `AND d.driver_id <> ?` (solicitante) y `AND NOT EXISTS (SELECT 1 FROM wallets w WHERE w.driver_id = d.driver_id AND w.cash_debt > ?)` con `wallet_debt_limit` (S/ 2 por defecto, igual que el despacho).
+- **Prueba (escena E):** "un motorizado bloqueado por deuda NO recibe rutas agrupadas" y "un motorizado que pide una ruta no se la ofrece a sí mismo" en PASS.
+
+### 5b. Paradas marcadas lejos, parada inexistente, ruta completada en 0 s (`b749354`)
+
+- **Síntoma:** el motorizado marcaba "entregado" en una parada estando a 3 km; una ruta de 4 paradas quedaba "completada" en 0 segundos (+30 puntos); la parada 99 respondía 200; un segundo "llegué" reiniciaba el reloj de espera.
+- **Causa:** `arrive`, `delivered` y `notDelivered` de la ruta no miraban el GPS ni si la parada existía.
+- **Cambio (`server/services/zenith-route.service.ts`):**
+  - `lockStop(conn, routeId, seq)`: bloquea la parada y responde 404 si no existe.
+  - `assertAtStop(conn, driverId, stop)`: la última ubicación del motorizado en `drivers_online` debe estar a menos de 150 m de la parada (el mismo candado que un pedido normal).
+  - `arrive`: no aplica al recojo, rechaza una parada ya cerrada y solo pone el reloj de espera la primera vez.
+- **Ojo para la app:** el motorizado ahora tiene que estar en cada parada para marcarla; la app ya manda el GPS, no hay que cambiar pantallas.
+- **Prueba:** escena E, "marcar "entregado" en la parada 2 estando a … m de ella se rechaza", "llegar a una parada que no existe (99) responde 404" y "una ruta de 4 paradas no se puede "completar" en segundos…" en PASS. `scripts/test-zenith-route-mysql.ts` (ahora mueve al motorizado a cada parada): 25 OK, 0 fallas.
+
+### 6. Espera de ruta cobrada dos veces o sin haber llegado (`d86e5d8`)
+
+- **Síntoma:** un segundo "entregado" en la misma parada volvía a sumar la espera (S/ 1 → S/ 2); "cliente no salió" sin haber marcado la llegada cobraba al cliente la espera máxima de 5 min.
+- **Causa:** `delivered` no revisaba si la parada ya estaba cerrada; `notDelivered` usaba 5 min de espera cuando no había `wait_started_at`.
+- **Cambio (`server/services/zenith-route.service.ts`):** cerrar una parada ya cerrada responde 409; "cliente no salió" exige haber marcado la llegada (400 si no) y cobra solo la espera real, con el mismo tope de 5 min.
+- **Prueba (escena E):** "marcar dos veces "entregado" la misma parada no cobra la espera dos veces" y ""cliente no salió" en la parada 3 sin haber llegado ni esperado no le cobra espera al cliente" en PASS.
+
+### 7. Propinas mínimas o sin confirmar regalan puntos (`8867c5b`)
+
+- **Síntoma:** una propina de S/ 0.01 le daba al motorizado +10 puntos de premio; una propina "en mano" de S/ 30 que nadie pagó le daba al cliente 300 puntos y un viaje gratis al instante.
+- **Causa:** `TipService.giveTip` no tenía mínimo y sumaba los puntos del cliente sin que nadie confirmara la propina en mano.
+- **Cambio (`server/services/tip.service.ts`):**
+  - mínimo por propina: `app_settings.tip_min_amount` (S/ 1 por defecto).
+  - propina en mano (`DIRECT`): el cliente suma sus puntos cuando el motorizado toca "Agradecer" (`thankTip`), que pasa a ser su confirmación de que la recibió. La propina por la app (`CUSTODY`, apagada por la corrección 2) suma al instante, como antes.
+  - la suma de puntos y del viaje gratis al cruzar 300 quedó en una función (`addPassengerPoints`) usada por los dos casos.
+- **Decisión de negocio, a revisar por Kike:** el botón "Agradecer" de `src/components/app/DriverTips.tsx` ahora también confirma la propina; se puede renombrar (por ejemplo "Recibida, gracias"), no está hecho en esta rama.
+- **Prueba (escena F):** "una propina de S/ 0.01 no le regala 10 puntos…", "una propina "en mano" de S/ 30 que nadie confirma no le regala un viaje gratis…" y el nuevo "cuando el motorizado confirma ("Agradecer") la propina en mano, el cliente sí recibe sus puntos" en PASS.
+
+### 8. Pedido de comida con una cotización que no sale del restaurante (`f009a73`)
+
+- **Síntoma:** se podía pedir comida con una cotización que salía de Huanchaco (10 km); el pedido se creaba y el motorizado iba a recoger allá.
+- **Causa:** `POST /api/restaurants/:id/orders` no comparaba el origen de la cotización con la ubicación del restaurante.
+- **Cambio (`server/routes/restaurants.routes.ts`):** el origen de la cotización debe estar a menos de 300 m del restaurante (margen por el pin del mapa); si no, 400 "La cotización no sale del restaurante. Vuelve a cotizar desde el restaurante." La firma de la cotización la sigue revisando `requestRide`, así que el origen no se puede inventar.
+- **Prueba (escena D):** "una cotización que no sale del restaurante (sale de Huanchaco, a 10 km) no sirve para pedir comida" en PASS.
+
+---
+
 ## Resultado en esta rama
 
 - Día normal: 134 OK, 0 fallas.
 - Trujillo: 45 OK, 0 fallas.
-- Al límite: 84 PASS, 19 FAIL (antes 75 / 28). Las 19 que quedan son las fallas altas, medias y bajas que aún no se tocan: rutas agrupadas, propinas que regalan puntos, pedido propio del motorizado, comida que no sale del restaurante, GPS falso, cobertura, bloqueo de cuenta por claves, JSON roto y latitud 999.
-- `scripts/test-tips-mysql.ts` y `scripts/test-wallet-mysql.ts` tienen las pruebas nuevas, pero esas dos pruebas por módulo ya fallaban antes de estos cambios (usan el registro y el GPS viejos), así que la verificación real es el simulador.
+- Al límite: 96 PASS, 8 FAIL (al empezar 75 / 28). Las 8 que quedan son las medias y bajas que aún no se tocan: cotización reusable tras cancelar, cobertura Trujillo–Lima (moto y taxi), GPS falso de 10 km, bloqueo de cuenta por claves desde muchas IPs, JSON roto y latitud 999 (estas dos dan 500).
+- `scripts/test-zenith-route-mysql.ts`: 25 OK, 0 fallas.
+- `scripts/test-tips-mysql.ts`, `scripts/test-wallet-mysql.ts` y `scripts/test-food-mysql.ts` ya fallaban antes de estos cambios (usan el registro y el GPS viejos), así que la verificación real de esas partes es el simulador.
