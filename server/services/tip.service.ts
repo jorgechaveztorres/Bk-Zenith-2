@@ -94,6 +94,29 @@ const toTipView = (r: RowDataPacket): TipView => ({
   createdAt: toIso(r.created_at) || '',
 });
 
+/** Suma puntos de cliente (y el viaje gratis al cruzar 300). Bloquea la fila del cliente. */
+const addPassengerPoints = async (conn: PoolConnection, passengerId: string, points: number): Promise<ReputationView> => {
+  const [rows] = await conn.query<RowDataPacket[]>(
+    'SELECT tip_points, free_ride_credits FROM users WHERE id = ? FOR UPDATE', [passengerId]
+  );
+  const u = rows[0];
+  if (!u) throw new HttpError(404, 'Cuenta no encontrada.');
+  const prevPoints = Number(u.tip_points);
+  const newPoints = prevPoints + points;
+  const crossedFreeRide = prevPoints < 300 && newPoints >= 300;
+  const newFreeRideCredits = Number(u.free_ride_credits) + (crossedFreeRide ? 1 : 0);
+  await conn.execute(
+    'UPDATE users SET tip_points = ?, tip_level = ?, free_ride_credits = ? WHERE id = ?',
+    [newPoints, levelFor(newPoints), newFreeRideCredits, passengerId]
+  );
+  return reputationFor(newPoints, newFreeRideCredits);
+};
+
+const currentReputation = async (conn: PoolConnection, passengerId: string): Promise<ReputationView> => {
+  const [rows] = await conn.query<RowDataPacket[]>('SELECT tip_points, free_ride_credits FROM users WHERE id = ?', [passengerId]);
+  return reputationFor(Number(rows[0]?.tip_points || 0), Number(rows[0]?.free_ride_credits || 0));
+};
+
 export class TipService {
   /** El cliente deja propina al terminar el pedido (encomienda/comida/taxi). */
   static async giveTip(rideId: string, passengerId: string, amount: number, custody: TipCustody): Promise<{ tip: TipView; reputation: ReputationView }> {
@@ -102,6 +125,10 @@ export class TipService {
     // Tope por propina (app_settings.tip_max_amount, S/ 50 si no está). Antes no había ninguno: se aceptaba S/ 5,000.
     const maxTip = await getNumberSetting('tip_max_amount', 50);
     if (amount > maxTip) throw new HttpError(400, `La propina máxima es S/ ${maxTip.toFixed(2)}.`);
+    // Mínimo por propina (app_settings.tip_min_amount, S/ 1 si no está): antes S/ 0.01 le daba al motorizado
+    // los mismos +10 puntos de premio que cualquier propina.
+    const minTip = await getNumberSetting('tip_min_amount', 1);
+    if (amount < minTip) throw new HttpError(400, `La propina mínima es S/ ${minTip.toFixed(2)}.`);
     // La propina "por la app" se suma a lo que Zénith le deposita al motorizado el lunes, pero hoy no hay
     // ningún cobro al cliente: Zénith la pagaría de su bolsillo. Queda apagada hasta que exista el cobro
     // (app_settings.tip_custody_enabled = 1 la vuelve a encender).
@@ -124,21 +151,15 @@ export class TipService {
       const [existing] = await conn.query<RowDataPacket[]>('SELECT id FROM tips WHERE ride_id = ?', [rideId]);
       if (existing[0]) throw new HttpError(409, 'Ya dejaste propina en este pedido.');
 
-      const [userRows] = await conn.query<RowDataPacket[]>(
-        'SELECT tip_points, free_ride_credits, full_name FROM users WHERE id = ? FOR UPDATE', [passengerId]
-      );
+      const [userRows] = await conn.query<RowDataPacket[]>('SELECT full_name FROM users WHERE id = ?', [passengerId]);
       const user = userRows[0];
       if (!user) throw new HttpError(404, 'Cuenta no encontrada.');
-      const prevPoints = Number(user.tip_points);
-      const newPoints = prevPoints + points;
-      const newLevel = levelFor(newPoints);
-      const crossedFreeRide = prevPoints < 300 && newPoints >= 300;
-      const newFreeRideCredits = Number(user.free_ride_credits) + (crossedFreeRide ? 1 : 0);
-
-      await conn.execute(
-        'UPDATE users SET tip_points = ?, tip_level = ?, free_ride_credits = ? WHERE id = ?',
-        [newPoints, newLevel, newFreeRideCredits, passengerId]
-      );
+      // Propina en mano: nadie la ve pasar, así que el cliente recibe sus puntos cuando el motorizado confirma
+      // que la recibió (botón "Agradecer"). Antes se daban al instante: una propina "en mano" de S/ 30 que
+      // nunca se pagó regalaba 300 puntos y un viaje gratis. La propina por la app sí suma al instante.
+      const reputation = custody === 'CUSTODY'
+        ? await addPassengerPoints(conn, passengerId, points)
+        : await currentReputation(conn, passengerId);
 
       const tipId = newTipId();
       await conn.execute(
@@ -173,7 +194,7 @@ export class TipService {
       });
 
       const [tipRows] = await conn.query<RowDataPacket[]>('SELECT * FROM tips WHERE id = ?', [tipId]);
-      return { tip: toTipView(tipRows[0]), reputation: reputationFor(newPoints, newFreeRideCredits) };
+      return { tip: toTipView(tipRows[0]), reputation };
     });
     notify(notices);
     return result;
@@ -189,6 +210,8 @@ export class TipService {
       if (tip.driver_id !== driverId) throw new HttpError(403, 'Esta propina no es tuya.');
       if (tip.thanked) return;
       await conn.execute('UPDATE tips SET thanked = 1, thanked_at = NOW(3) WHERE id = ?', [tipId]);
+      // Agradecer una propina en mano es confirmar que llegó: recién ahí el cliente suma sus puntos.
+      if (tip.custody === 'DIRECT') await addPassengerPoints(conn, String(tip.passenger_id), Number(tip.points));
       notices.push({ userId: String(tip.passenger_id), event: { type: 'tip.thanks', rideId: String(tip.ride_id) } });
     });
     notify(notices);

@@ -420,6 +420,11 @@ const main = async () => {
     rid = await completeOne(dF, cF3);
     r = await cF3.call('POST', `/tips/rides/${rid}/tip`, { amount: 30, custody: 'DIRECT' });
     check('una propina "en mano" de S/ 30 que nadie confirma no le regala un viaje gratis al cliente', Number(r.json.reputation?.freeRideCredits || 0) === 0, { status: r.status, viajes_gratis: r.json.reputation?.freeRideCredits });
+    if (r.status === 201 && r.json.tip?.id) {
+      const th = await dF.call('POST', `/tips/${r.json.tip.id}/thank`);
+      const rep = await cF3.call('GET', '/tips/reputation/me');
+      check('cuando el motorizado confirma ("Agradecer") la propina en mano, el cliente sí recibe sus puntos', th.status === 200 && Number(rep.json.reputation?.points || 0) >= 300, { agradecer: th.status, puntos: rep.json.reputation?.points, viajes_gratis: rep.json.reputation?.freeRideCredits });
+    }
     for (const bad of [6, 0, 4.5, 'cinco']) {
       const cX = await w.person(`Cliente F4 (${bad})`, 'CLIENTE');
       const rx = await completeOne(dF, cX);
