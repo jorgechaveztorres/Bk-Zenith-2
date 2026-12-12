@@ -28,8 +28,13 @@ Este archivo está escrito para dárselo tal cual a tu Claude constructor.
 | 13 | GPS falso: salto de 10 km en un segundo | `f2ff5de` | `server/services/driver.service.ts` (+ simulador y 5 pruebas por módulo) | **nuevo** |
 | 14 | Claves equivocadas desde muchas IPs | `0df6ea5` | `server/services/auth.service.ts` + **migración 033** (+ `scripts/sim/al-limite.ts`) | **nuevo** |
 | 10b | Cobertura recortada: Virú y Chocope quedan fuera | `5216c06` | `server/services/geo.service.ts` (+ `scripts/sim/al-limite.ts`) | **nuevo** (aplícala junto con la 10) |
+| 15 | Solo Trujillo atiende pedidos; servicios por ciudad | `34b52e6` | `server/config/cities.config.ts`, `server/services/geo.service.ts` | **nuevo** (después de la 10b) |
+| 16 | Moto dentro de la ciudad, taxi hacia todo el Perú | `631c294` | `server/config/countries.config.ts` (nuevo), `server/services/{geo,ride,scheduled-taxi}.service.ts`, `server/routes/{pricing,taxi}.routes.ts` (+ simulador) | **nuevo** |
+| 17 | Tarifa del taxi fuera de la ciudad y tope de km | `925e71a` | `server/services/{pricing,scheduled-taxi}.service.ts`, `server/routes/taxi.routes.ts` (+ simulador) | **nuevo** |
+| 18 | Aviso al conductor de viaje fuera de la ciudad | `bf03211` + `f2c30c7` | `server/services/driver.service.ts`, `src/api/types.ts`, `src/components/app/DriverHome.tsx` | **nuevo** |
+| 19 | Buscador de direcciones para todo el Perú (taxi) | `e91a74d` | `server/services/geocode.service.ts`, `server/routes/geo.routes.ts`, `src/api/endpoints.ts` | **nuevo** |
 
-Las correcciones 9 y 14 traen migración: `database/migrations/032_quote_once.sql` y `database/migrations/033_login_lock.sql`. Las dos se pueden correr más de una vez sin daño. **Córrelas en producción antes de subir el código de la 9 y la 14**: el código de la 14 lee columnas nuevas y sin la migración el login daría error. Las demás no tocan la base. La 2, la 7, la 13 y la 14 usan valores opcionales de `app_settings` (abajo); si no existen, se usan los valores por defecto.
+Las correcciones 9 y 14 traen migración: `database/migrations/032_quote_once.sql` y `database/migrations/033_login_lock.sql`. Las dos se pueden correr más de una vez sin daño. **Córrelas en producción antes de subir el código de la 9 y la 14**: el código de la 14 lee columnas nuevas y sin la migración el login daría error. Las demás no tocan la base. La 2, la 7, la 13, la 14 y la 17 usan valores opcionales de `app_settings` (abajo); si no existen, se usan los valores por defecto. **La 17 tiene valores que debe fijar Kike** antes de abrir los viajes fuera de la ciudad (sección 17).
 
 ## Cómo correr el simulador
 
@@ -187,7 +192,8 @@ El primer informe decía que el contador de intentos del código de "olvidé mi 
   - Entran: Huanchaco (también la playa norte y El Milagro, con su zona industrial), Víctor Larco, La Esperanza, El Porvenir, Florencia de Mora, Alto Trujillo, Laredo, Moche y Salaverry. El Milagro ya caía dentro del recuadro, así que no se cambió (12-12).
   - Quedan fuera: Virú, Chocope, Paiján, Puerto Chicama y otras ciudades.
   - Para ampliar o achicar la zona, cambia el recuadro de Trujillo en `cities.config.ts`. `resolveCityFromCoordinates` (zonas de precio) no cambia.
-- **Prueba (escena C):** "Trujillo a Lima … fuera de cobertura" (moto y taxi), "un envío de la Plaza a Huanchaco, Víctor Larco, …, El Milagro se acepta", "un taxi de Huanchaco a Salaverry se acepta", "un taxi de El Milagro a Salaverry se acepta" y "un envío de la Plaza a Virú / Chocope se rechaza" en PASS.
+- **Desde la 16 (12-12):** esta regla queda solo para la **moto**. El taxi puede salir de la ciudad (ver 16).
+- **Prueba (escena C):** "Trujillo a Lima … fuera de cobertura" (moto), "un envío de la Plaza a Huanchaco, Víctor Larco, …, El Milagro se acepta", "un taxi de Huanchaco a Salaverry se acepta", "un taxi de El Milagro a Salaverry se acepta" y "un envío de la Plaza a Virú / Chocope se rechaza" en PASS.
 
 ### 11. Reserva de taxi con latitud 999 (`1fa62fc`)
 
@@ -220,10 +226,65 @@ El primer informe decía que el contador de intentos del código de "olvidé mi 
 
 ---
 
+## Cobertura por ciudad (pedido de Kike, 12-12)
+
+Kike: el límite de ciudad es para la **moto**; el **taxi** puede salir de la ciudad, y la idea es que la app se use en todo el Perú. El piloto arranca solo en Trujillo, pero el código queda listo para sumar ciudades **solo con configuración**.
+
+### 15. Solo Trujillo atiende pedidos; servicios por ciudad (`34b52e6`)
+
+- **Síntoma:** el catálogo traía 11 ciudades marcadas como activas (Lima, Arequipa, Chiclayo, Piura, Cusco, Huancayo, Iquitos, Tacna, Chimbote, Pucallpa), así que se aceptaba un envío dentro de Lima aunque Zénith no opera allí.
+- **Cambio (`server/config/cities.config.ts`):** cada ciudad trae `services: { moto, taxi, taxiOutOfCity }`. Solo Trujillo los tiene encendidos. Las demás siguen en el catálogo (sirven para las zonas de precio) pero no aceptan pedidos. La cobertura usa `CityCatalog.findOperatingCity()`.
+- **Para encender una ciudad nueva:** en su entrada del catálogo, revisa `center` y `boundingBox` (el recuadro decide qué barrios entran para la moto) y agrega `services: { ...ALL_SERVICES }` (o solo los que quieras, por ejemplo `{ moto: false, taxi: true, taxiOutOfCity: true }`). Agrega sus casos en la escena C del simulador. No hay que tocar la lógica.
+- **Prueba (escena C):** "Lima ya no está en operación: un envío en moto dentro de Lima se rechaza" y "… un taxi dentro de Lima se rechaza" en PASS.
+
+### 16. Moto dentro de la ciudad, taxi hacia todo el Perú (`631c294`)
+
+- **Antes:** moto y taxi usaban la misma regla, así que el taxi tampoco podía salir de Trujillo.
+- **Cambio:** `checkCoverage(servicio, …)` en `server/services/geo.service.ts` reemplaza a la regla única (`coverageProblem` queda como atajo con el servicio como primer argumento):
+  - **MOTO** (envíos y comida): recojo y entrega dentro del recuadro de la misma ciudad en operación. Igual que la 10b.
+  - **TAXI:** recojo dentro de una ciudad en operación; destino en la misma ciudad o en cualquier punto del Perú. Destinos en Ecuador, Colombia, Brasil, Bolivia o Chile → 400 "El destino está fuera del Perú…".
+  - El contorno del Perú está en `server/config/countries.config.ts` (simplificado, con margen; probado con 39 ciudades peruanas adentro y 14 puntos de países vecinos afuera). Para otro país se agrega su contorno con su código ISO.
+  - Se aplica en `/api/pricing/quote` (moto), `/api/taxi/quote`, `requestRide` (según el tipo de la cotización) y la reserva de taxi.
+- **Decisión de negocio, a revisar por Kike:** el recojo siempre tiene que estar en una ciudad en operación. Un taxi de Virú a Trujillo (la vuelta) se rechaza.
+- **Prueba (escena C):** "un taxi de Trujillo a Virú / Chiclayo / Lima se acepta (sale de la ciudad)", "un taxi de Trujillo a Guayaquil (Ecuador) se rechaza", "un taxi que recoge en Virú … se rechaza" y "un envío en moto de la Plaza a Virú / Chocope se rechaza" en PASS.
+
+### 17. Tarifa del taxi fuera de la ciudad y tope de km (`925e71a`)
+
+- **Antes:** el taxi tenía un techo de `taxi_max` (S/ 120), pensado para la ciudad. Un Trujillo–Chiclayo o Trujillo–Lima salía a S/ 120.
+- **Cambio (`calculateTaxiFare(…, outOfCity)` en `server/services/pricing.service.ts`):** cuando el destino sale de la ciudad, la tarifa es banderazo + km + minutos **sin** el techo de la ciudad. La cotización trae `outOfCity: true`. Tope de distancia con `taxiDistanceProblem()` en `/api/taxi/quote` y en la reserva → 400 "Este viaje tiene N km y por ahora el máximo para salir de la ciudad es M km."
+- **Valores que debe fijar Kike** (tabla `app_settings`; ninguno existe todavía):
+
+  | Ajuste | Qué es | Si no existe |
+  |---|---|---|
+  | `taxi_out_price_km` | soles por km fuera de la ciudad | usa `taxi_price_km` (S/ 1.30 hoy) |
+  | `taxi_out_price_min` | soles por minuto fuera de la ciudad | usa `taxi_price_min` (S/ 0.20 hoy) |
+  | `taxi_out_fare_base` | banderazo fuera de la ciudad | usa `taxi_fare_base` (S/ 4.00 hoy) |
+  | `taxi_out_max` | techo del precio fuera de la ciudad | sin techo (0) |
+  | `taxi_out_max_km` | distancia máxima de un viaje fuera de la ciudad | sin tope (0) |
+
+  Ejemplo: `INSERT INTO app_settings (setting_key, setting_value) VALUES ('taxi_out_max_km','<km>') ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value);`. Si quieres cobrar el regreso vacío del conductor, va dentro de `taxi_out_price_km`.
+- **Prueba (escena C):** "el taxi de Trujillo a Lima sale marcado como fuera de la ciudad y no se corta en S/ 120", "un taxi de la Plaza a Huanchaco no sale de la ciudad", "el precio por km fuera de la ciudad (taxi_out_price_km) cambia la tarifa a Virú", "con un tope de 300 km fuera de la ciudad, el taxi a Lima se rechaza" y "con ese mismo tope, el taxi a Virú se acepta" en PASS (el 300 es un valor de prueba, no una recomendación).
+
+### 18. Aviso al conductor de viaje fuera de la ciudad (`bf03211`, `f2c30c7`)
+
+- **Cambio:** `GET /api/rides/driver/offer` trae `outOfCity` y `outOfCityNotice` ("Viaje fuera de Trujillo (N km): el destino es …. Revisa si puedes hacerlo antes de aceptar."). La tarjeta de oferta de `DriverHome.tsx` lo muestra arriba de Rechazar y Aceptar. Rechazar una oferta no tiene castigo.
+- **Si la app de producción es otra (Flutter):** mostrar `outOfCityNotice` en la oferta, antes de los botones.
+- **Prueba (escena C):** "la oferta de un taxi a Virú le avisa al conductor que sale de Trujillo, antes de aceptar" y "la oferta de un taxi dentro de Trujillo no trae ese aviso" en PASS.
+
+### 19. Buscador de direcciones para todo el Perú (`e91a74d`)
+
+- **Antes:** la búsqueda de Mapbox (`/api/geo/search`) solo encontraba direcciones dentro del recuadro de Trujillo.
+- **Cambio:** `GET /api/geo/search?q=…&alcance=pais` busca en todo el Perú, ordenado por cercanía a Trujillo. Sin `alcance` sigue igual (moto). El autocompletado de Google (`/api/geo/autocomplete`) ya buscaba en todo el Perú con preferencia por Trujillo; no cambia.
+- **En la app:** usar `GeoApi.search(q, 'pais')` (o `&alcance=pais`) solo para el destino del taxi.
+- **Prueba (escena C):** "el buscador de direcciones busca solo en Trujillo por defecto y en todo el Perú con alcance=pais" en PASS.
+
+---
+
 ## Resultado en esta rama
 
 - Día normal: 134 OK, 0 fallas.
 - Trujillo: 45 OK, 0 fallas.
-- Al límite: 111 PASS, 0 FAIL (al empezar 75 / 28; se agregaron pruebas del bloqueo de cuenta y de la cobertura de Trujillo).
-- `scripts/test-zenith-route-mysql.ts`: 25 OK, 0 fallas.
+- Al límite: 126 PASS, 0 FAIL (al empezar 75 / 28; se agregaron pruebas del bloqueo de cuenta, de la cobertura de Trujillo y de la cobertura por ciudad de la 15 a la 19).
+- `scripts/test-zenith-route-mysql.ts`: 25 OK, 0 fallas sola. Dentro de la suite de módulos da 16 / 7 por lo que dejan las pruebas anteriores; con el código de antes de la 15 (`665dea8`) da exactamente lo mismo, así que no viene de estos cambios.
+- `scripts/test-geo-multicity.ts`: 42 OK, 0 fallas. `scripts/test-taxi-fase2a-mysql.ts`: 13 OK, 0 fallas.
 - Pruebas por módulo: mismo resultado que antes de estas correcciones. `test-tips`, `test-wallet`, `test-food`, `test-auth` y otras ya fallaban antes (usan el registro y el GPS viejos), así que la verificación real de esas partes es el simulador. En GitHub Actions, `test-sos-taxi-driver` puede marcar 1 falla ("el ciclo de despacho detecta que venció la búsqueda"): es una carrera de tiempos de la propia prueba, que también sale con el código de antes de estas correcciones (comprobado con `6d95d94`).
