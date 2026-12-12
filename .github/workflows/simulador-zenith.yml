@@ -1,0 +1,132 @@
+name: Simulador ZÉNITH (base de prueba, nada real)
+
+# Levanta una MariaDB de prueba vacía, aplica el esquema y todas las migraciones,
+# y corre la simulación de Trujillo (bots + GPS falso) y las pruebas por módulo.
+# WhatsApp, correo, rutas y Culqi van simulados; no usa secretos ni toca producción.
+# Para volver a lanzarlo desde el celular: abre la última corrida y toca "Re-run all jobs".
+on:
+  push:
+    branches:
+      - simulador/zenith
+      - correcciones/simulador
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: simulador-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  simulador:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: rootsim
+          MARIADB_DATABASE: zenith_sim
+          MARIADB_USER: zt
+          MARIADB_PASSWORD: ztpass
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instalar dependencias
+        run: npm ci --no-audit --no-fund
+
+      - name: Cargar variables del simulador
+        run: grep -v '^#' scripts/sim/sim.env | grep '=' >> "$GITHUB_ENV"
+
+      - name: Crear la base de prueba (esquema + migraciones)
+        run: |
+          case "$DB_NAME" in shocos_zenith) echo "::error::Nunca la base de producción"; exit 1;; esac
+          for f in database/schema.sql database/migrations/*.sql; do
+            echo "-> $f"
+            mysql -h 127.0.0.1 -u "$DB_USER" -p"$DB_PASSWORD" "$DB_NAME" < "$f"
+          done
+
+      - name: Simulación de Trujillo (bots, GPS falso, pagos y WhatsApp simulados)
+        id: sim
+        continue-on-error: true
+        env:
+          SIM_OUT: sim-out
+        run: npx tsx scripts/sim/simulacion-trujillo.ts > sim-out-sim.log 2>&1
+
+      - name: Un día normal (14 escenarios de la calle)
+        id: dianormal
+        continue-on-error: true
+        env:
+          SIM_OUT: sim-out
+        run: |
+          code=0; npx tsx scripts/sim/dia-normal.ts > sim-out-dia-normal.log 2>&1 || code=$?
+          grep -E '^## |\[FAIL\]|\[OJO\]|^Resultado' sim-out-dia-normal.log | cut -c1-220
+          exit $code
+
+      - name: Pruebas por módulo (informativas)
+        continue-on-error: true
+        env:
+          SIM_OUT: sim-out
+        run: bash scripts/sim/run-suite.sh --solo-modulos
+
+      - name: Al límite (hora punta extrema, fraude, doble clic, caídas)
+        id: allimite
+        continue-on-error: true
+        env:
+          SIM_OUT: sim-out
+        run: |
+          code=0; npx tsx scripts/sim/al-limite.ts > sim-out-al-limite.log 2>&1 || code=$?
+          grep -E '^## |\[FAIL\]|\[OJO\]|^Resultado' sim-out-al-limite.log | cut -c1-260
+          exit $code
+
+      - name: Resumen
+        if: always()
+        run: |
+          {
+            cat sim-out/bitacora-simulacion.md 2>/dev/null || echo "La simulación no dejó bitácora; revisa el log."
+            echo ""
+            cat sim-out/bitacora-dia-normal.md 2>/dev/null || echo "El día normal no dejó bitácora; revisa el log."
+            echo ""
+            cat sim-out/bitacora-al-limite.md 2>/dev/null || echo "Al límite no dejó bitácora; revisa el log."
+            echo ""
+            echo "## Pruebas por módulo (informativas)"
+            cat sim-out/resumen.md 2>/dev/null || echo "Sin resumen."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Guardar bitácora y logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: simulador-zenith
+          path: |
+            sim-out/
+            sim-out-sim.log
+            sim-out-dia-normal.log
+            sim-out-al-limite.log
+          retention-days: 14
+
+      - name: Resultado final (simulación y día normal)
+        if: always()
+        run: |
+          ok=1
+          if [ "${{ steps.sim.outcome }}" != "success" ]; then
+            echo "::error::La simulación de Trujillo tiene fallas; ver el resumen."; ok=0
+          fi
+          if [ "${{ steps.dianormal.outcome }}" != "success" ]; then
+            echo "::error::El día normal encontró fallas de la app; ver el resumen."; ok=0
+          fi
+          if [ "${{ steps.allimite.outcome }}" != "success" ]; then
+            echo "::warning::Al límite encontró bugs conocidos (informativo, no frena la corrida); ver el resumen."
+          fi
+          [ $ok -eq 1 ]
