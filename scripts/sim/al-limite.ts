@@ -278,6 +278,25 @@ const main = async () => {
     check('un envío en moto de Trujillo a Lima (560 km) se rechaza por estar fuera de cobertura', r.status === 400, { status: r.status, precio: r.json.quote?.totalFare, km: r.json.quote?.distanceKm });
     r = await cC.call('POST', '/taxi/quote', { originLat: P.plaza.lat, originLng: P.plaza.lng, destLat: LIMA.lat, destLng: LIMA.lng, originAddress: 'Plaza', destAddress: 'Lima' });
     check('un taxi de Trujillo a Lima se rechaza por estar fuera de cobertura', r.status === 400, { status: r.status, precio: r.json.quote?.totalFare });
+    // Cobertura de Trujillo (decisión de Kike, 12-12): los distritos y balnearios entran; Virú y Chocope no.
+    const dentro: [string, number, number][] = [
+      ['Huanchaco', -8.0790, -79.1170], ['Huanchaco (playa norte)', -8.0560, -79.1360], ['Víctor Larco', -8.1300, -79.0400],
+      ['La Esperanza', -8.0770, -79.0450], ['El Porvenir', -8.0820, -78.9990], ['Florencia de Mora', -8.0830, -79.0220],
+      ['Alto Trujillo', -8.0480, -78.9850], ['Laredo', -8.0900, -78.9600], ['Moche', -8.1700, -79.0090], ['Salaverry', -8.2250, -78.9760],
+    ];
+    const fuera: [string, number, number][] = [['Virú', -8.4140, -78.7520], ['Chocope', -7.7920, -79.2210]];
+    const covBad: string[] = [];
+    for (const [n, la, lo] of dentro) {
+      r = await cC.call('POST', '/pricing/quote', { originLat: P.plaza.lat, originLng: P.plaza.lng, destLat: la, destLng: lo, originAddress: 'Plaza', destAddress: n });
+      if (r.status !== 200) covBad.push(`${n}: ${r.status}`);
+    }
+    check('un envío de la Plaza a Huanchaco, Víctor Larco, La Esperanza, El Porvenir, Florencia de Mora, Alto Trujillo, Laredo, Moche y Salaverry se acepta', covBad.length === 0, covBad);
+    r = await cC.call('POST', '/taxi/quote', { originLat: -8.0790, originLng: -79.1170, destLat: -8.2250, destLng: -78.9760, originAddress: 'Huanchaco', destAddress: 'Salaverry' });
+    check('un taxi de Huanchaco a Salaverry se acepta', r.status === 200, { status: r.status, msg: r.json.message });
+    for (const [n, la, lo] of fuera) {
+      r = await cC.call('POST', '/pricing/quote', { originLat: P.plaza.lat, originLng: P.plaza.lng, destLat: la, destLng: lo, originAddress: 'Plaza', destAddress: n });
+      check(`un envío de la Plaza a ${n} se rechaza por estar fuera de cobertura`, r.status === 400, { status: r.status, msg: r.json.message });
+    }
     r = await cC.call('POST', '/pricing/quote', { originLat: 'abc', originLng: P.plaza.lng, destLat: P.realPlaza.lat, destLng: P.realPlaza.lng });
     check('coordenadas basura ("abc") en la cotización: 400, no error del servidor', r.status === 400, r);
     r = await cC.call('POST', '/pricing/quote', { originLat: 999, originLng: P.plaza.lng, destLat: P.realPlaza.lat, destLng: P.realPlaza.lng });

@@ -393,14 +393,18 @@ export function buildSupplyQueryFilters(
 }
 
 /**
- * Cobertura: el recojo y el destino tienen que estar en la MISMA ciudad donde opera ZÉNITH.
+ * Cobertura: el recojo y el destino tienen que estar dentro del recuadro (boundingBox) de la MISMA ciudad
+ * del catálogo (server/config/cities.config.ts). Es más estricto que resolveCityFromCoordinates, que también
+ * cuenta como ciudad lo que está a 50 km del centro (eso metía a Virú y Chocope en Trujillo).
+ * Trujillo: latitud -8.35 a -7.95 y longitud -79.20 a -78.85 (Huanchaco, Víctor Larco, La Esperanza,
+ * El Porvenir, Florencia de Mora, Alto Trujillo, Laredo, Moche y Salaverry entran; Virú y Chocope no).
  * Se decide solo por coordenadas (el texto de la dirección lo escribe el cliente y no cuenta).
  * Devuelve null si el viaje está dentro de la cobertura, o el mensaje para el cliente si no.
  */
 export function coverageProblem(oLat: number, oLng: number, dLat: number, dLng: number): string | null {
-  const o = resolveCityFromCoordinates(oLat, oLng);
-  const d = resolveCityFromCoordinates(dLat, dLng);
-  if (!o.isKnownCity) return 'Por ahora no atendemos en esa zona de recojo.';
-  if (!d.isKnownCity || d.code !== o.code) return `Por ahora solo hacemos viajes dentro de ${o.city}. El destino está fuera de la cobertura.`;
+  const o = CityCatalog.findByBoundingBox(oLat, oLng);
+  const d = CityCatalog.findByBoundingBox(dLat, dLng);
+  if (!o) return 'Por ahora no atendemos en esa zona de recojo.';
+  if (!d || d.code !== o.code) return `Por ahora solo hacemos viajes dentro de ${o.name}. El destino está fuera de la cobertura.`;
   return null;
 }
