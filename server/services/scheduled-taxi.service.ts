@@ -18,6 +18,7 @@ import { getPool } from '../config/mysql';
 import { HttpError } from './http-error';
 import { calculateServerQuote, calculateTaxiFare } from './pricing.service';
 import { getRouteProvider } from './routes.service';
+import { coverageProblem } from './geo.service';
 import { RideService } from './ride.service';
 import { localTaxiDemandSupply } from '../routes/taxi.routes';
 import { notify } from '../realtime/bus';
@@ -69,6 +70,8 @@ export class ScheduledTaxiService {
     }
     const nums = [input.originLat, input.originLng, input.destLat, input.destLng];
     if (nums.some((n) => !Number.isFinite(n))) throw new HttpError(400, 'Ubicaciones inválidas.');
+    const outside = coverageProblem(input.originLat, input.originLng, input.destLat, input.destLng);
+    if (outside) throw new HttpError(400, outside);
     if (!input.originAddress?.trim() || !input.destAddress?.trim()) {
       throw new HttpError(400, 'Escribe la dirección de recojo y de destino.');
     }

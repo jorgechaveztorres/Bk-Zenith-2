@@ -12,6 +12,7 @@ import { calculateServerQuote, verifyQuoteSignature, ServerQuoteResult } from '.
 import { getNumberSetting } from '../services/settings.service';
 import { RideService } from '../services/ride.service';
 import { HttpError } from '../services/http-error';
+import { coverageProblem } from '../services/geo.service';
 import { ScheduledTaxiService } from '../services/scheduled-taxi.service';
 
 const router = Router();
@@ -68,6 +69,8 @@ router.post('/quote', handle(async (req) => {
   if (typeof b.originAddress !== 'string' || !b.originAddress.trim() || typeof b.destAddress !== 'string' || !b.destAddress.trim()) {
     throw new HttpError(400, 'Escribe la dirección de recojo y de destino.');
   }
+  const outside = coverageProblem(oLat, oLng, dLat, dLng);
+  if (outside) throw new HttpError(400, outside);
   const { pendingOrders, availableDrivers } = await localTaxiDemandSupply(oLat, oLng);
   const quote = await calculateServerQuote({
     originLat: oLat, originLng: oLng, destLat: dLat, destLng: dLng,

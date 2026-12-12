@@ -12,7 +12,7 @@ import { recordCancellation, applyClientCancelPolicy, applyDriverCancelPolicy } 
 import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { getPool, withTransaction } from '../config/mysql';
 import { verifyQuoteSignature, ServerQuoteResult, getGeodesicDistance } from './pricing.service';
-import { resolveCityFromCoordinates } from './geo.service';
+import { resolveCityFromCoordinates, coverageProblem } from './geo.service';
 import { DispatchService } from './dispatch.service';
 import { getNumberSetting } from './settings.service';
 import { WalletService } from './wallet.service';
@@ -255,6 +255,9 @@ export class RideService {
     if (wantsTaxi !== quoteIsTaxi) {
       throw new HttpError(400, 'La cotización no corresponde al tipo de servicio solicitado.');
     }
+
+    const outside = coverageProblem(quote.origin.lat, quote.origin.lng, quote.destination.lat, quote.destination.lng);
+    if (outside) throw new HttpError(400, outside);
 
     const paymentMethod = ['cash', 'yape', 'plin'].includes(String(input.paymentMethod)) ? String(input.paymentMethod) : 'cash';
     const idemKey = (cleanText(input.idempotencyKey, 120) || quote.quoteId).slice(0, 120);

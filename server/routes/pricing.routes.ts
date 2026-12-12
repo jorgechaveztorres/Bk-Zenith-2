@@ -4,6 +4,7 @@ import { requireSession } from '../middlewares/session.middleware';
 import { getPool } from '../config/mysql';
 import { calculateServerQuote, verifyQuoteSignature, ServerQuoteResult } from '../services/pricing.service';
 import { getNumberSetting } from '../services/settings.service';
+import { coverageProblem } from '../services/geo.service';
 
 const router = Router();
 router.use(requireSession);
@@ -44,6 +45,8 @@ router.post('/quote', async (req: Request, res: Response) => {
   if (typeof b.originAddress !== 'string' || !b.originAddress.trim() || typeof b.destAddress !== 'string' || !b.destAddress.trim()) {
     return res.status(400).json({ success: false, message: 'Escribe la dirección de recojo y de entrega.' });
   }
+  const outside = coverageProblem(oLat, oLng, dLat, dLng);
+  if (outside) return res.status(400).json({ success: false, message: outside });
   try {
     const { pendingOrders, availableDrivers } = await localDemandSupply(oLat, oLng);
     const quote = await calculateServerQuote({

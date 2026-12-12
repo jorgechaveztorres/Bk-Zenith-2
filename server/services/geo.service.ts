@@ -391,3 +391,16 @@ export function buildSupplyQueryFilters(
     statusFilter
   };
 }
+
+/**
+ * Cobertura: el recojo y el destino tienen que estar en la MISMA ciudad donde opera ZÉNITH.
+ * Se decide solo por coordenadas (el texto de la dirección lo escribe el cliente y no cuenta).
+ * Devuelve null si el viaje está dentro de la cobertura, o el mensaje para el cliente si no.
+ */
+export function coverageProblem(oLat: number, oLng: number, dLat: number, dLng: number): string | null {
+  const o = resolveCityFromCoordinates(oLat, oLng);
+  const d = resolveCityFromCoordinates(dLat, dLng);
+  if (!o.isKnownCity) return 'Por ahora no atendemos en esa zona de recojo.';
+  if (!d.isKnownCity || d.code !== o.code) return `Por ahora solo hacemos viajes dentro de ${o.city}. El destino está fuera de la cobertura.`;
+  return null;
+}
