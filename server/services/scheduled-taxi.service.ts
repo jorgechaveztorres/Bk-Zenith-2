@@ -68,8 +68,16 @@ export class ScheduledTaxiService {
     if (scheduledAt.getTime() < Date.now() + MIN_LEAD_MINUTES * 60 * 1000) {
       throw new HttpError(400, `La reserva debe hacerse con al menos ${MIN_LEAD_MINUTES} minutos de anticipación.`);
     }
-    const nums = [input.originLat, input.originLng, input.destLat, input.destLng];
-    if (nums.some((n) => !Number.isFinite(n))) throw new HttpError(400, 'Ubicaciones inválidas.');
+    // Llegan del celular: pueden venir como texto o fuera de rango (latitud 999). Se validan antes de usarlas.
+    const nums = [input.originLat, input.originLng, input.destLat, input.destLng].map(Number);
+    const [oLat, oLng, dLat, dLng] = nums;
+    if (nums.some((n) => !Number.isFinite(n)) || Math.abs(oLat) > 90 || Math.abs(dLat) > 90 || Math.abs(oLng) > 180 || Math.abs(dLng) > 180) {
+      throw new HttpError(400, 'Ubicaciones inválidas.');
+    }
+    input = { ...input, originLat: oLat, originLng: oLng, destLat: dLat, destLng: dLng };
+    if (typeof input.originAddress !== 'string' || typeof input.destAddress !== 'string') {
+      throw new HttpError(400, 'Escribe la dirección de recojo y de destino.');
+    }
     const outside = coverageProblem(input.originLat, input.originLng, input.destLat, input.destLng);
     if (outside) throw new HttpError(400, outside);
     if (!input.originAddress?.trim() || !input.destAddress?.trim()) {
