@@ -24,6 +24,16 @@ export const notFoundHandler = (req: Request, res: Response) => {
 export const errorHandler = (err: unknown, req: RequestWithId, res: Response, next: NextFunction) => {
   if (res.headersSent) return next(err);
 
+  // Errores del lector de JSON de Express (body-parser): cuerpo roto o demasiado grande. Son culpa del
+  // envío, no del servidor: se responden 400/413 con un mensaje claro en vez de "Error del servidor".
+  const parserType = (err as { type?: unknown })?.type;
+  if (parserType === 'entity.parse.failed' || parserType === 'entity.too.large' || parserType === 'encoding.unsupported') {
+    const code = parserType === 'entity.too.large' ? 413 : 400;
+    const msg = parserType === 'entity.too.large' ? 'Los datos enviados son demasiado grandes.' : 'Los datos enviados no tienen un formato válido.';
+    logger.warn('bad_request_body', { requestId: req.id, method: req.method, path: req.path, status: code, type: parserType });
+    return res.status(code).json({ success: false, message: msg });
+  }
+
   const isHttpError = err instanceof HttpError;
   const statusCode = isHttpError ? err.statusCode : 500;
   const message = isHttpError ? err.message : 'Error del servidor. Intenta de nuevo.';
