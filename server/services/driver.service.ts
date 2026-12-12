@@ -12,6 +12,7 @@ import { HttpError } from './http-error';
 import { notify, PendingNotice } from '../realtime/bus';
 import { getGeodesicDistance } from './pricing.service';
 import { getNumberSetting } from './settings.service';
+import { taxiLeavesCity } from './geo.service';
 
 /** Umbrales de cercanía que se avisan al cliente, de más lejos a más cerca. */
 const PROXIMITY_THRESHOLDS_M = [1000, 500, 100] as const;
@@ -36,6 +37,10 @@ export interface OfferView {
   tripDistanceKm: number | null;
   paymentMethod: string;
   passengerReputation: 'BUENO' | 'REGULAR' | 'TIRANO';
+  /** Taxi cuyo destino queda fuera de la ciudad del recojo: el conductor lo ve ANTES de aceptar. */
+  outOfCity: boolean;
+  /** Aviso listo para mostrar en la oferta (null si el viaje no sale de la ciudad). */
+  outOfCityNotice: string | null;
 }
 
 const validCoord = (lat: unknown, lng: unknown): { lat: number; lng: number } => {
@@ -171,7 +176,7 @@ export class DriverService {
               GREATEST(0, TIMESTAMPDIFF(SECOND, NOW(3), a.expires_at)) AS secs,
               r.protected_price, r.origin_address, r.origin_lat, r.origin_lng,
               r.destination_address, r.destination_lat, r.destination_lng, r.distance_km AS trip_km, r.payment_method,
-              u.passenger_reputation
+              r.order_type, u.passenger_reputation
        FROM assignments a JOIN rides r ON r.id = a.ride_id JOIN users u ON u.id = r.passenger_id
        WHERE a.driver_id = ? AND a.status = 'OFFERED' AND a.expires_at > NOW(3) AND r.status = 'SEARCHING_DRIVER'
        ORDER BY a.assigned_at DESC LIMIT 1`,
@@ -179,6 +184,14 @@ export class DriverService {
     );
     const r = rows[0];
     if (!r) return null;
+    // La moto nunca sale de la ciudad (lo impide la cobertura); el taxi sí puede, y se avisa antes de aceptar.
+    const leaves = String(r.order_type) === 'TAXI'
+      ? taxiLeavesCity(Number(r.origin_lat), Number(r.origin_lng), Number(r.destination_lat), Number(r.destination_lng))
+      : { leaves: false, cityName: null };
+    const tripKm = r.trip_km !== null ? Number(r.trip_km) : null;
+    const outOfCityNotice = leaves.leaves
+      ? `Viaje fuera de ${leaves.cityName || 'la ciudad'}${tripKm !== null ? ` (${Math.round(tripKm)} km)` : ''}: el destino es ${String(r.destination_address)}. Revisa si puedes hacerlo antes de aceptar.`
+      : null;
     return {
       assignmentId: String(r.assignment_id),
       rideId: String(r.ride_id),
@@ -190,6 +203,8 @@ export class DriverService {
       tripDistanceKm: r.trip_km !== null ? Number(r.trip_km) : null,
       paymentMethod: String(r.payment_method),
       passengerReputation: (r.passenger_reputation as 'BUENO' | 'REGULAR' | 'TIRANO') || 'BUENO',
+      outOfCity: leaves.leaves,
+      outOfCityNotice,
     };
   }
 }

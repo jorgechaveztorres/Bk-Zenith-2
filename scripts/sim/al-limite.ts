@@ -310,6 +310,24 @@ const main = async () => {
       check('con ese mismo tope, el taxi a Virú se acepta', r.status === 200, { status: r.status, msg: r.json.message });
       await setS('taxi_out_max_km', null);
     }
+    {
+      // El conductor ve que el viaje sale de la ciudad ANTES de aceptar (y puede rechazarlo sin castigo).
+      await clearFleet();
+      await cancelOpen(cC);
+      const dOut = await w.driver('Auto C (oferta a Virú)', north(P.plaza, 150), { auto: true, veteran: true });
+      const oOut = await w.order(cC, P.plaza, { lat: -8.4140, lng: -78.7520 }, true);
+      const offOut = await waitFor(async () => { const x = await w.offerOf(dOut); return x?.rideId === oOut.rideId ? x : null; });
+      check('la oferta de un taxi a Virú le avisa al conductor que sale de Trujillo, antes de aceptar',
+        offOut?.outOfCity === true && String(offOut?.outOfCityNotice || '').includes('Trujillo'), { pedido: oOut.status, fuera: offOut?.outOfCity, aviso: offOut?.outOfCityNotice });
+      if (offOut) await dOut.call('POST', `/rides/driver/offers/${offOut.assignmentId}/reject`);
+      await cancelOpen(cC);
+      const oIn = await w.order(cC, P.plaza, P.realPlaza, true);
+      const offIn = await waitFor(async () => { const x = await w.offerOf(dOut); return x?.rideId === oIn.rideId ? x : null; });
+      check('la oferta de un taxi dentro de Trujillo no trae ese aviso', offIn?.outOfCity === false && offIn?.outOfCityNotice === null, { pedido: oIn.status, fuera: offIn?.outOfCity });
+      if (offIn) await dOut.call('POST', `/rides/driver/offers/${offIn.assignmentId}/reject`);
+      await cancelOpen(cC);
+      await clearFleet();
+    }
     r = await cC.call('POST', '/taxi/quote', { originLat: P.plaza.lat, originLng: P.plaza.lng, destLat: -2.1900, destLng: -79.8900, originAddress: 'Plaza', destAddress: 'Guayaquil' });
     check('un taxi de Trujillo a Guayaquil (Ecuador) se rechaza: el destino está fuera del Perú', r.status === 400, { status: r.status, msg: r.json.message });
     r = await cC.call('POST', '/taxi/quote', { originLat: -8.4140, originLng: -78.7520, destLat: P.plaza.lat, destLng: P.plaza.lng, originAddress: 'Virú', destAddress: 'Plaza' });
