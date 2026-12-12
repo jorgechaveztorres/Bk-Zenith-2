@@ -36,6 +36,22 @@ Usa la base común `kit.ts`. Para no esperar minutos reales, "adelanta el reloj"
 - **M.** El admin suspende al motorizado en pleno pedido.
 - **N.** Un día completo: 20 pedidos mezclados con 5 motorizados y cuadre de billeteras.
 
+## Escenas de `al-limite.ts` (la app llevada al límite)
+Lo que les pasa a apps como InDrive, DoorDash o Rappi con mucha gente y gente tramposa.
+Es informativo en GitHub Actions: sus fallas no ponen la corrida en rojo, salen como aviso.
+- **A.** Hora punta extrema: 2 pedidos en el mismo segundo, 45 pedidos y 30 motorizados a la vez.
+- **B.** Doble clic y reintentos: pedir, aceptar, entregar, propina, calificación, chat; cancelar justo al aceptar.
+- **C.** Cotización manipulada, reusada, fuera de cobertura (Trujillo a Lima) y coordenadas basura.
+- **D.** Restaurante cerrado, plato agotado o de otro local, cambio de precio, cotización que no sale del local.
+- **E.** Ruta ZÉNITH de 4 entregas: deuda, autoasignación, doble toque, paradas marcadas desde lejos.
+- **F.** Propinas enormes, de S/ 0.01 y "en mano" sin confirmar; calificaciones inválidas.
+- **G.** Fraude del motorizado: se pide a sí mismo, GPS falso, oferta ajena, voucher de Yape repetido.
+- **H.** Privacidad: ver, cancelar o escribir en pedidos ajenos.
+- **I.** Datos basura: textos gigantes, JSON roto, inyección SQL, GPS imposible, reservas raras.
+- **J.** Pasos fuera de orden y ofertas vencidas.
+- **K.** El servidor se cae a mitad de pedido y vuelve.
+- **L.** Fuerza bruta: código de recuperación, claves, DNI y celular duplicados.
+
 Cada `[FAIL]` describe lo que la app debería hacer. Las líneas `[OJO]` son reglas de negocio para revisar, no fallas.
 
 ## No cubre
@@ -47,5 +63,6 @@ rutas reales de Mapbox ni cómo se ven las pantallas.
 set -a; . scripts/sim/sim.env; set +a
 npx tsx scripts/sim/simulacion-trujillo.ts
 npx tsx scripts/sim/dia-normal.ts
+npx tsx scripts/sim/al-limite.ts
 bash scripts/sim/run-suite.sh   # simulación + pruebas por módulo
 ```

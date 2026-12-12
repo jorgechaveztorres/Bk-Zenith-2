@@ -79,6 +79,16 @@ jobs:
           SIM_OUT: sim-out
         run: bash scripts/sim/run-suite.sh --solo-modulos
 
+      - name: Al límite (hora punta extrema, fraude, doble clic, caídas)
+        id: allimite
+        continue-on-error: true
+        env:
+          SIM_OUT: sim-out
+        run: |
+          code=0; npx tsx scripts/sim/al-limite.ts > sim-out-al-limite.log 2>&1 || code=$?
+          grep -E '^## |\[FAIL\]|\[OJO\]|^Resultado' sim-out-al-limite.log | cut -c1-260
+          exit $code
+
       - name: Resumen
         if: always()
         run: |
@@ -86,6 +96,8 @@ jobs:
             cat sim-out/bitacora-simulacion.md 2>/dev/null || echo "La simulación no dejó bitácora; revisa el log."
             echo ""
             cat sim-out/bitacora-dia-normal.md 2>/dev/null || echo "El día normal no dejó bitácora; revisa el log."
+            echo ""
+            cat sim-out/bitacora-al-limite.md 2>/dev/null || echo "Al límite no dejó bitácora; revisa el log."
             echo ""
             echo "## Pruebas por módulo (informativas)"
             cat sim-out/resumen.md 2>/dev/null || echo "Sin resumen."
@@ -100,6 +112,7 @@ jobs:
             sim-out/
             sim-out-sim.log
             sim-out-dia-normal.log
+            sim-out-al-limite.log
           retention-days: 14
 
       - name: Resultado final (simulación y día normal)
@@ -111,5 +124,8 @@ jobs:
           fi
           if [ "${{ steps.dianormal.outcome }}" != "success" ]; then
             echo "::error::El día normal encontró fallas de la app; ver el resumen."; ok=0
+          fi
+          if [ "${{ steps.allimite.outcome }}" != "success" ]; then
+            echo "::warning::Al límite encontró bugs conocidos (informativo, no frena la corrida); ver el resumen."
           fi
           [ $ok -eq 1 ]

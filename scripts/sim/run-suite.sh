@@ -8,7 +8,7 @@ OUT=${SIM_OUT:-sim-out}; mkdir -p "$OUT"
 SUMMARY="$OUT/resumen.md"
 files=(scripts/test-*-mysql.ts)
 # Primero la simulación completa (base limpia), luego las pruebas por módulo.
-[ "${1:-}" = "--solo-modulos" ] || files=(scripts/sim/simulacion-trujillo.ts scripts/sim/dia-normal.ts "${files[@]}")
+[ "${1:-}" = "--solo-modulos" ] || files=(scripts/sim/simulacion-trujillo.ts scripts/sim/dia-normal.ts scripts/sim/al-limite.ts "${files[@]}")
 echo "| Prueba | PASS | FAIL | Estado |" > "$SUMMARY"; echo "|---|---|---|---|" >> "$SUMMARY"
 total_fail=0
 for f in "${files[@]}"; do
