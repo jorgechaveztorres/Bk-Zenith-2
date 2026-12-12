@@ -586,6 +586,8 @@ const main = async () => {
     check('al motorizado que acaban de asaltar no le cae otro pedido al instante', !leakRob || leakRob.rideId !== oL4b.rideId, leakRob);
     await cL4b.call('POST', `/rides/${oL4b.rideId}/cancel`, { reason: 'fin' });
     if (leakRob) await rd.call('POST', `/rides/driver/offers/${leakRob.assignmentId}/reject`);
+    const pingRob = await w.gps(rd, rd.at);
+    check('tras el robo, el GPS automático de su app no lo vuelve a poner libre', pingRob.status === 409, pingRob.json);
     await w.offline(rd);
 
     // Emergencia médica del motorizado
@@ -605,6 +607,11 @@ const main = async () => {
     check('al motorizado con emergencia médica no le cae otro pedido al instante', !leakMed || leakMed.rideId !== oL5b.rideId, leakMed);
     await cL5b.call('POST', `/rides/${oL5b.rideId}/cancel`, { reason: 'fin' });
     if (leakMed) await md.call('POST', `/rides/driver/offers/${leakMed.assignmentId}/reject`);
+    const autoPing = await w.gps(md, md.at);
+    check('aunque su app siga mandando el GPS sola, no vuelve a quedar libre', autoPing.status === 409, autoPing.json);
+    await w.offline(md);
+    const back = await w.gps(md, md.at);
+    check('cuando él se desconecta y se vuelve a conectar, ya puede recibir pedidos', back.status === 200 && back.json.status === 'AVAILABLE', back.json);
     await w.offline(md);
 
     // ================================================================ M
