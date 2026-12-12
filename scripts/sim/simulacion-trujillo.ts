@@ -319,24 +319,40 @@ const main = async () => {
     // =============================================================== 6. Ritmo real del celular
     scene('6. Ritmo real de la app del motorizado durante 15 minutos de pedido');
     // DriverHome.tsx: con pedido envía GPS cada 2.5 s (o al moverse 15 m), y consulta el pedido
-    // cada 30 s con WebSocket (cada 5 s sin él). El servidor limita 100 llamadas por IP cada 15 min.
-    const rhythmCall = phoneClient();
+    // cada 30 s con WebSocket (cada 5 s sin él). Dos motorizados salen por la MISMA IP de datos
+    // móviles, como pasa con los operadores. Cada uno simula 15 min de pedido.
+    const sharedIpCall = phoneClient();
     const quarter = 15 * 60;
     const gpsCalls = Math.floor(quarter / 2.5);
-    const pollCalls = Math.floor(quarter / 30);
-    let first429 = 0;
-    let sent = 0;
-    for (let i = 0; i < gpsCalls + pollCalls && !first429; i++) {
-      const isPoll = i % Math.round((gpsCalls + pollCalls) / pollCalls) === 0;
-      const res = isPoll
-        ? await rhythmCall('GET', '/rides/active', nuevo.token)
-        : await rhythmCall('POST', '/rides/driver/presence', nuevo.token, { ...P.urbCalifornia, online: true });
-      sent++;
-      if (res.status === 429) first429 = sent;
+    const pollCalls = Math.floor(quarter / 5); // peor caso: WebSocket caído
+    const rhythm = async (token: string, at: Pt) => {
+      let first429 = 0;
+      let sent = 0;
+      const every = Math.max(1, Math.round((gpsCalls + pollCalls) / pollCalls));
+      for (let i = 0; i < gpsCalls + pollCalls && !first429; i++) {
+        const res = i % every === 0
+          ? await sharedIpCall('GET', '/rides/active', token)
+          : await sharedIpCall('POST', '/rides/driver/presence', token, { ...at, online: true });
+        sent++;
+        if (res.status === 429) first429 = sent;
+      }
+      return first429;
+    };
+    const blockVet = await rhythm(vet.token, P.avEspana);
+    const blockNew = await rhythm(nuevo.token, P.urbCalifornia);
+    step(`cada motorizado envió ~${gpsCalls + pollCalls} llamadas en "15 min" desde la misma IP; primer bloqueo: veterano ${blockVet || 'ninguno'}, nuevo ${blockNew || 'ninguno'}`);
+    check('un motorizado con pedido no queda bloqueado por el límite de llamadas',
+      blockVet === 0, { primerBloqueoEnLlamada: blockVet, minutoAprox: blockVet ? +(blockVet * 2.5 / 60).toFixed(1) : null });
+    check('dos motorizados con la misma IP no se gastan el límite entre ellos', blockNew === 0, { primerBloqueoEnLlamada: blockNew });
+
+    // Sin sesión (registro, login) el límite por IP sigue igual: 100 cada 15 min.
+    const anonCall = phoneClient();
+    let anon429 = 0;
+    for (let i = 1; i <= 110 && !anon429; i++) {
+      const res = await anonCall('GET', '/rides/active');
+      if (res.status === 429) anon429 = i;
     }
-    step(`la app enviaría ~${gpsCalls + pollCalls} llamadas en 15 min; primer bloqueo (429) en la llamada ${first429 || 'ninguna'}`);
-    check('un motorizado con pedido no queda bloqueado por el límite de 100 llamadas / 15 min',
-      first429 === 0, { primerBloqueoEnLlamada: first429, minutoAprox: first429 ? +(first429 * 2.5 / 60).toFixed(1) : null });
+    check('sin sesión, una misma IP sigue limitada a 100 llamadas / 15 min', anon429 === 101, { primerBloqueoEnLlamada: anon429 });
   } finally {
     for (const ws of sockets) ws.close();
     hub.close();
