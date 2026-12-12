@@ -108,6 +108,10 @@ const main = async () => {
     return rideId;
   };
 
+  // Esta prueba mueve al motorizado de un punto a otro al instante. El servidor rechaza esos saltos
+  // (GPS falso), así que aquí se apaga ese freno solo mientras corre la prueba y se vuelve a prender al final.
+  await pool.query(`INSERT INTO app_settings (setting_key, setting_value) VALUES ('gps_max_speed_kmh', '100000')
+    ON DUPLICATE KEY UPDATE setting_value = '100000'`);
   try {
     const cli = await register(EMAILS[0], PHONES[0], 'Cliente C3', 'CLIENTE');
     const drv = await register(EMAILS[1], PHONES[1], 'Moto C3', 'MOTORIZADO');
@@ -235,6 +239,7 @@ const main = async () => {
     );
     check('quedan registrados los 3 eventos de ride (solicitud, resolución, cancelación) en operational_events', opRows.length === 3, opRows);
   } finally {
+    await pool.query(`DELETE FROM app_settings WHERE setting_key = 'gps_max_speed_kmh'`).catch(() => undefined);
     await cleanup();
     server.close();
     await closePool();

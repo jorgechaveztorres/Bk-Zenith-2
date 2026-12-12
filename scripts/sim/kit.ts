@@ -113,6 +113,8 @@ export const startWorld = async (log: Logbook) => {
   for (const [k, v] of [['platform_commission_rate', '0.10'], ['commission_min_amount', '0.50'], ['new_driver_free_days', '14']]) {
     await pool.query('INSERT INTO app_settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)', [k, v]);
   }
+  // El freno de GPS falso va con su valor normal (una prueba por módulo que se cortó pudo dejarlo apagado).
+  await pool.query(`DELETE FROM app_settings WHERE setting_key = 'gps_max_speed_kmh'`);
   clearSettingsCache();
   // Nadie de corridas anteriores queda conectado: cada escena arma su propia flota.
   await pool.query(`UPDATE drivers_online SET status = 'OFFLINE' WHERE status <> 'BUSY'`);
@@ -209,6 +211,13 @@ export const startWorld = async (log: Logbook) => {
 
   /** Una posición GPS (lo que la app manda cada 2.5 s con pedido o cada 15 s libre). */
   const gps = async (d: Bot, at: Pt, online = true) => {
+    // El servidor rechaza saltos imposibles (GPS falso). Cuando el bot "aparece" lejos de su última
+    // posición, se simula el viaje: se corre su última hora de GPS hacia atrás lo que tardaría una
+    // moto a 30 km/h en recorrer esa distancia.
+    if (d.at && meters(d.at, at) >= 500) {
+      const secs = Math.ceil((meters(d.at, at) / 1000) / 30 * 3600);
+      await pool.execute('UPDATE drivers_online SET last_active = NOW(3) - INTERVAL ? SECOND WHERE driver_id = ?', [secs, d.id]);
+    }
     d.at = at;
     return d.call('POST', '/rides/driver/presence', { ...at, online, heading: 0, speedKmh: online ? 20 : 0 });
   };

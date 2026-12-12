@@ -11,6 +11,7 @@ import { TrackingService } from './tracking.service';
 import { HttpError } from './http-error';
 import { notify, PendingNotice } from '../realtime/bus';
 import { getGeodesicDistance } from './pricing.service';
+import { getNumberSetting } from './settings.service';
 
 /** Umbrales de cercanía que se avisan al cliente, de más lejos a más cerca. */
 const PROXIMITY_THRESHOLDS_M = [1000, 500, 100] as const;
@@ -57,6 +58,11 @@ export class DriverService {
     const heading = Number.isFinite(Number(input.heading)) ? Math.round(Number(input.heading)) : null;
     const speed = Number.isFinite(Number(input.speedKmh)) ? Number(Number(input.speedKmh).toFixed(1)) : null;
 
+    // GPS falso: un salto de varios km en segundos es imposible en moto. Se compara con la última
+    // posición guardada y el tiempo que pasó desde entonces. Saltos cortos (ruido normal del GPS) no cuentan.
+    const maxSpeedKmh = await getNumberSetting('gps_max_speed_kmh', 180);
+    const minJumpKm = await getNumberSetting('gps_min_jump_km', 1);
+
     const notices: PendingNotice[] = [];
     const out = await withTransaction(async (conn) => {
       notices.length = 0;
@@ -67,8 +73,19 @@ export class DriverService {
       const p = prof[0];
       if (!p) throw new HttpError(403, 'Tu cuenta no es de motorizado.');
 
-      const [cur] = await conn.query<RowDataPacket[]>('SELECT status, current_ride_id, last_active FROM drivers_online WHERE driver_id = ? FOR UPDATE', [driverId]);
+      const [cur] = await conn.query<RowDataPacket[]>(
+        `SELECT status, current_ride_id, last_active, lat, lng,
+                TIMESTAMPDIFF(MICROSECOND, last_active, NOW(3)) / 1000000 AS secs
+         FROM drivers_online WHERE driver_id = ? FOR UPDATE`, [driverId]
+      );
       const busy = cur[0]?.status === 'BUSY';
+      if (cur[0] && cur[0].lat != null && cur[0].lng != null && cur[0].secs != null) {
+        const jumpKm = getGeodesicDistance(Number(cur[0].lat), Number(cur[0].lng), lat, lng);
+        const hours = Math.max(Number(cur[0].secs), 1) / 3600;
+        if (jumpKm >= minJumpKm && jumpKm / hours > maxSpeedKmh) {
+          throw new HttpError(400, `Tu ubicación saltó ${jumpKm.toFixed(1)} km en ${Math.round(hours * 3600)} segundos. Revisa tu GPS; no se permiten apps de ubicación falsa.`);
+        }
+      }
       // Con un pedido en curso, su GPS se acepta aunque lo suspendan o bloqueen a mitad
       // del pedido: el cliente debe seguir viéndolo y él debe poder terminar la entrega.
       // Las restricciones se aplican al conectarse para recibir pedidos nuevos.

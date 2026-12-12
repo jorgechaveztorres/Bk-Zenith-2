@@ -91,9 +91,17 @@ const main = async () => {
     const r = await fetch(`${base}/zenith-route/${routeId}/stops/${seq}/not-delivered`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form });
     return { status: r.status, json: (await r.json()) as J };
   };
-  const goOnline = async (token: string) => call('POST', '/rides/driver/presence', token, { lat: LAT0, lng: LNG0, online: true });
+  const goOnline = async (token: string) => {
+    await pool.query('UPDATE drivers_online SET last_active = NOW(3) - INTERVAL 10 MINUTE'); // vuelve manejando (ver moveTo)
+    return call('POST', '/rides/driver/presence', token, { lat: LAT0, lng: LNG0, online: true });
+  };
   // Candado GPS de 150 m en cada parada: el motorizado tiene que estar ahí para llegar o cerrarla.
-  const moveTo = async (token: string, p: { lat: number; lng: number }) => call('POST', '/rides/driver/presence', token, { lat: p.lat, lng: p.lng, online: true });
+  // El servidor rechaza saltos de GPS imposibles (GPS falso). Para "manejar" hasta la parada en la prueba,
+  // se corre hacia atrás la última hora de GPS del motorizado (10 min) antes de mandar la nueva posición.
+  const moveTo = async (token: string, p: { lat: number; lng: number }) => {
+    await pool.query('UPDATE drivers_online SET last_active = NOW(3) - INTERVAL 10 MINUTE');
+    return call('POST', '/rides/driver/presence', token, { lat: p.lat, lng: p.lng, online: true });
+  };
 
   try {
     const cli = await register(EMAILS[0], PHONES[0], 'Contratante Ruta', 'CLIENTE');

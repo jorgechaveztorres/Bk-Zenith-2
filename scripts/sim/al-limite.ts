@@ -458,8 +458,11 @@ const main = async () => {
 
     await clearFleet();
     const dTele = await w.driver('Moto G2 (GPS falso, en Huanchaco)', P.huanchaco, { veteran: true });
-    r = await w.gps(dTele, north(P.plaza, 50));
-    check('un salto de GPS de 10 km en un segundo (GPS falso) se rechaza', r.status !== 200, { status: r.status });
+    // Llamada directa (sin el viaje simulado del kit): el GPS dice Huanchaco y al segundo dice la Plaza.
+    const tele = north(P.plaza, 50);
+    r = await dTele.call('POST', '/rides/driver/presence', { ...tele, online: true, heading: 0, speedKmh: 20 });
+    check('un salto de GPS de 10 km en un segundo (GPS falso) se rechaza', r.status === 400, { status: r.status, msg: r.json.message });
+    if (r.status === 400) dTele.at = P.huanchaco; else dTele.at = tele;
     const cG = await w.person('Cliente G2', 'CLIENTE');
     o = await w.order(cG, P.plaza, P.realPlaza);
     offer = await waitFor(async () => { const x = await w.offerOf(dTele); return x?.rideId === o.rideId ? x : null; }, 2500);
