@@ -184,10 +184,10 @@ El primer informe decía que el contador de intentos del código de "olvidé mi 
 - **Causa:** la cotización no revisaba la cobertura.
 - **Cambio:** nueva función `coverageProblem()` en `server/services/geo.service.ts`. Se aplica en `POST /api/pricing/quote`, `POST /api/taxi/quote`, `requestRide` y la reserva de taxi → 400 "Por ahora solo hacemos viajes dentro de Trujillo…". Se decide solo por coordenadas (el texto de la dirección lo escribe el cliente).
 - **10b, recorte pedido por Kike (12-12, `5216c06`):** la primera versión contaba como Trujillo todo lo que estaba a 50 km del centro, y eso metía a Virú y Chocope. Ahora el recojo y el destino tienen que estar dentro del recuadro de la **misma** ciudad del catálogo (`boundingBox` en `server/config/cities.config.ts`). Para Trujillo es latitud −8.35 a −7.95 y longitud −79.20 a −78.85.
-  - Entran: Huanchaco (también la playa norte), Víctor Larco, La Esperanza, El Porvenir, Florencia de Mora, Alto Trujillo, Laredo, Moche y Salaverry.
+  - Entran: Huanchaco (también la playa norte y El Milagro, con su zona industrial), Víctor Larco, La Esperanza, El Porvenir, Florencia de Mora, Alto Trujillo, Laredo, Moche y Salaverry. El Milagro ya caía dentro del recuadro, así que no se cambió (12-12).
   - Quedan fuera: Virú, Chocope, Paiján, Puerto Chicama y otras ciudades.
   - Para ampliar o achicar la zona, cambia el recuadro de Trujillo en `cities.config.ts`. `resolveCityFromCoordinates` (zonas de precio) no cambia.
-- **Prueba (escena C):** "Trujillo a Lima … fuera de cobertura" (moto y taxi), "un envío de la Plaza a Huanchaco, Víctor Larco, … se acepta", "un taxi de Huanchaco a Salaverry se acepta" y "un envío de la Plaza a Virú / Chocope se rechaza" en PASS.
+- **Prueba (escena C):** "Trujillo a Lima … fuera de cobertura" (moto y taxi), "un envío de la Plaza a Huanchaco, Víctor Larco, …, El Milagro se acepta", "un taxi de Huanchaco a Salaverry se acepta", "un taxi de El Milagro a Salaverry se acepta" y "un envío de la Plaza a Virú / Chocope se rechaza" en PASS.
 
 ### 11. Reserva de taxi con latitud 999 (`1fa62fc`)
 
@@ -224,6 +224,6 @@ El primer informe decía que el contador de intentos del código de "olvidé mi 
 
 - Día normal: 134 OK, 0 fallas.
 - Trujillo: 45 OK, 0 fallas.
-- Al límite: 110 PASS, 0 FAIL (al empezar 75 / 28; se agregaron pruebas del bloqueo de cuenta y de la cobertura de Trujillo).
+- Al límite: 111 PASS, 0 FAIL (al empezar 75 / 28; se agregaron pruebas del bloqueo de cuenta y de la cobertura de Trujillo).
 - `scripts/test-zenith-route-mysql.ts`: 25 OK, 0 fallas.
 - Pruebas por módulo: mismo resultado que antes de estas correcciones. `test-tips`, `test-wallet`, `test-food`, `test-auth` y otras ya fallaban antes (usan el registro y el GPS viejos), así que la verificación real de esas partes es el simulador. En GitHub Actions, `test-sos-taxi-driver` puede marcar 1 falla ("el ciclo de despacho detecta que venció la búsqueda"): es una carrera de tiempos de la propia prueba, que también sale con el código de antes de estas correcciones (comprobado con `6d95d94`).
