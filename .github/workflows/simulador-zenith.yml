@@ -1,0 +1,98 @@
+name: Simulador ZÉNITH (base de prueba, nada real)
+
+# Levanta una MariaDB de prueba vacía, aplica el esquema y todas las migraciones,
+# y corre la simulación de Trujillo (bots + GPS falso) y las pruebas por módulo.
+# WhatsApp, correo, rutas y Culqi van simulados; no usa secretos ni toca producción.
+# Para volver a lanzarlo desde el celular: abre la última corrida y toca "Re-run all jobs".
+on:
+  push:
+    branches:
+      - simulador/zenith
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: simulador-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  simulador:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: rootsim
+          MARIADB_DATABASE: zenith_sim
+          MARIADB_USER: zt
+          MARIADB_PASSWORD: ztpass
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instalar dependencias
+        run: npm ci --no-audit --no-fund
+
+      - name: Cargar variables del simulador
+        run: grep -v '^#' scripts/sim/sim.env | grep '=' >> "$GITHUB_ENV"
+
+      - name: Crear la base de prueba (esquema + migraciones)
+        run: |
+          case "$DB_NAME" in shocos_zenith) echo "::error::Nunca la base de producción"; exit 1;; esac
+          for f in database/schema.sql database/migrations/*.sql; do
+            echo "-> $f"
+            mysql -h 127.0.0.1 -u "$DB_USER" -p"$DB_PASSWORD" "$DB_NAME" < "$f"
+          done
+
+      - name: Simulación de Trujillo (bots, GPS falso, pagos y WhatsApp simulados)
+        id: sim
+        continue-on-error: true
+        env:
+          SIM_OUT: sim-out
+        run: npx tsx scripts/sim/simulacion-trujillo.ts > sim-out-sim.log 2>&1
+
+      - name: Pruebas por módulo (informativas)
+        continue-on-error: true
+        env:
+          SIM_OUT: sim-out
+        run: bash scripts/sim/run-suite.sh --solo-modulos
+
+      - name: Resumen
+        if: always()
+        run: |
+          {
+            cat sim-out/bitacora-simulacion.md 2>/dev/null || echo "La simulación no dejó bitácora; revisa el log."
+            echo ""
+            echo "## Pruebas por módulo (informativas)"
+            cat sim-out/resumen.md 2>/dev/null || echo "Sin resumen."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Guardar bitácora y logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: simulador-zenith
+          path: |
+            sim-out/
+            sim-out-sim.log
+          retention-days: 14
+
+      - name: Resultado final (según la simulación)
+        if: always()
+        run: |
+          if [ "${{ steps.sim.outcome }}" != "success" ]; then
+            echo "::error::La simulación tiene fallas; ver el resumen."
+            exit 1
+          fi
