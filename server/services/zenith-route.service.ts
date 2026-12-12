@@ -23,6 +23,9 @@ const WAIT_PRICE_PER_MIN = 0.50;
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
+/** Igual que en un pedido normal: para llegar o cerrar una parada hay que estar a menos de 150 m de ella. */
+const STOP_RADIUS_KM = 0.15;
+
 const haversineKm = (lat1: number, lng1: number, lat2: number, lng2: number): number => {
   const R = 6371;
   const dLat = ((lat2 - lat1) * Math.PI) / 180;
@@ -164,6 +167,29 @@ const lockRoute = async (conn: PoolConnection, routeId: string): Promise<RowData
   const [rows] = await conn.query<RowDataPacket[]>('SELECT * FROM zenith_routes WHERE id = ? FOR UPDATE', [routeId]);
   if (!rows[0]) throw new HttpError(404, 'Ruta no encontrada.');
   return rows[0];
+};
+
+/** Bloquea la parada; 404 si no existe (antes la parada 99 respondía 200). */
+const lockStop = async (conn: PoolConnection, routeId: string, seq: number): Promise<RowDataPacket> => {
+  if (!Number.isInteger(seq) || seq < 0) throw new HttpError(404, 'Parada no encontrada.');
+  const [rows] = await conn.query<RowDataPacket[]>(
+    'SELECT * FROM zenith_route_stops WHERE route_id = ? AND seq_order = ? FOR UPDATE', [routeId, seq]
+  );
+  if (!rows[0]) throw new HttpError(404, 'Parada no encontrada.');
+  return rows[0];
+};
+
+/** Candado GPS de la parada: usa la última ubicación del motorizado (drivers_online). */
+const assertAtStop = async (conn: PoolConnection, driverId: string, stop: RowDataPacket): Promise<void> => {
+  const [rows] = await conn.query<RowDataPacket[]>('SELECT lat, lng FROM drivers_online WHERE driver_id = ?', [driverId]);
+  const d = rows[0];
+  if (!d || d.lat === null || d.lng === null) {
+    throw new HttpError(400, 'No tenemos tu ubicación GPS. Activa el GPS y espera unos segundos antes de confirmar la parada.');
+  }
+  const km = haversineKm(Number(d.lat), Number(d.lng), Number(stop.lat), Number(stop.lng));
+  if (km > STOP_RADIUS_KM) {
+    throw new HttpError(400, `Estás a ${Math.round(km * 1000)} m de la parada. Acércate a menos de 150 m para confirmar.`);
+  }
 };
 
 export class ZenithRouteService {
@@ -368,13 +394,17 @@ export class ZenithRouteService {
       const route = await lockRoute(conn, routeId);
       if (route.driver_id !== driverId) throw new HttpError(403, 'Esta ruta no es tuya.');
       if (route.status !== 'IN_PROGRESS') throw new HttpError(400, 'La ruta no está en curso.');
-      if (Number(route.current_stop_seq) !== seq - 1 && seq !== 0) {
-        // permite marcar la parada que sigue en orden
+      const stop = await lockStop(conn, routeId, seq);
+      if (stop.kind === 'PICKUP') throw new HttpError(400, 'El recojo ya quedó listo al iniciar la ruta.');
+      if (stop.status === 'DELIVERED' || stop.status === 'NOT_DELIVERED') throw new HttpError(409, 'Esta parada ya está cerrada.');
+      if (stop.status === 'PENDING') {
+        await assertAtStop(conn, driverId, stop);
+        // Solo la primera llegada pone en marcha el reloj de espera (un segundo toque no lo reinicia).
+        await conn.execute(
+          `UPDATE zenith_route_stops SET status = 'WAITING', wait_started_at = NOW(3) WHERE route_id = ? AND seq_order = ?`,
+          [routeId, seq]
+        );
       }
-      await conn.execute(
-        `UPDATE zenith_route_stops SET status = 'WAITING', wait_started_at = NOW(3) WHERE route_id = ? AND seq_order = ?`,
-        [routeId, seq]
-      );
       const updated = await lockRoute(conn, routeId);
       const stops = await loadStops(conn, routeId);
       return toRouteView(updated, stops);
@@ -424,11 +454,8 @@ export class ZenithRouteService {
       const route = await lockRoute(conn, routeId);
       if (route.driver_id !== driverId) throw new HttpError(403, 'Esta ruta no es tuya.');
       if (route.status !== 'IN_PROGRESS') throw new HttpError(400, 'La ruta no está en curso.');
-      const [stopRows] = await conn.query<RowDataPacket[]>(
-        'SELECT * FROM zenith_route_stops WHERE route_id = ? AND seq_order = ? FOR UPDATE', [routeId, seq]
-      );
-      const stop = stopRows[0];
-      if (!stop) throw new HttpError(404, 'Parada no encontrada.');
+      const stop = await lockStop(conn, routeId, seq);
+      await assertAtStop(conn, driverId, stop);
       const waitSeconds = stop.wait_started_at
         ? Math.max(0, Math.floor((Date.now() - new Date(stop.wait_started_at).getTime()) / 1000))
         : 0;
@@ -459,11 +486,8 @@ export class ZenithRouteService {
       const route = await lockRoute(conn, routeId);
       if (route.driver_id !== driverId) throw new HttpError(403, 'Esta ruta no es tuya.');
       if (route.status !== 'IN_PROGRESS') throw new HttpError(400, 'La ruta no está en curso.');
-      const [stopRows] = await conn.query<RowDataPacket[]>(
-        'SELECT * FROM zenith_route_stops WHERE route_id = ? AND seq_order = ? FOR UPDATE', [routeId, seq]
-      );
-      const stop = stopRows[0];
-      if (!stop) throw new HttpError(404, 'Parada no encontrada.');
+      const stop = await lockStop(conn, routeId, seq);
+      await assertAtStop(conn, driverId, stop);
       const waitSeconds = stop.wait_started_at
         ? Math.max(0, Math.floor((Date.now() - new Date(stop.wait_started_at).getTime()) / 1000))
         : WAIT_MAX_SECONDS;

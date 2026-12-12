@@ -92,6 +92,8 @@ const main = async () => {
     return { status: r.status, json: (await r.json()) as J };
   };
   const goOnline = async (token: string) => call('POST', '/rides/driver/presence', token, { lat: LAT0, lng: LNG0, online: true });
+  // Candado GPS de 150 m en cada parada: el motorizado tiene que estar ahí para llegar o cerrarla.
+  const moveTo = async (token: string, p: { lat: number; lng: number }) => call('POST', '/rides/driver/presence', token, { lat: p.lat, lng: p.lng, online: true });
 
   try {
     const cli = await register(EMAILS[0], PHONES[0], 'Contratante Ruta', 'CLIENTE');
@@ -128,6 +130,7 @@ const main = async () => {
     check('inicia la ruta', r.status === 200 && r.json.route?.status === 'IN_PROGRESS', r.json);
 
     for (let seq = 1; seq <= 4; seq++) {
+      await moveTo(drv.token, dropoffs4[seq - 1]);
       await call('POST', `/zenith-route/${routeId}/stops/${seq}/arrive`, drv.token);
       r = await call('POST', `/zenith-route/${routeId}/stops/${seq}/delivered`, drv.token);
       check(`parada ${seq} entregada`, r.status === 200 && r.json.route?.stops?.find((s: J) => s.seq === seq)?.status === 'DELIVERED', r.json);
@@ -150,6 +153,7 @@ const main = async () => {
     const routeId2 = String(r.json.route.id);
     await call('POST', `/zenith-route/${routeId2}/accept`, drv.token);
     await call('POST', `/zenith-route/${routeId2}/start`, drv.token);
+    await moveTo(drv.token, single[0]);
     await call('POST', `/zenith-route/${routeId2}/stops/1/arrive`, drv.token);
     // Simula que ya pasaron 4 minutos esperando (min 4-5 = S/0.50/min).
     await pool.query(`UPDATE zenith_route_stops SET wait_started_at = NOW(3) - INTERVAL 4 MINUTE WHERE route_id = ? AND seq_order = 1`, [routeId2]);
@@ -165,6 +169,7 @@ const main = async () => {
     const routeId3 = String(r.json.route.id);
     await call('POST', `/zenith-route/${routeId3}/accept`, drv.token);
     await call('POST', `/zenith-route/${routeId3}/start`, drv.token);
+    await moveTo(drv.token, single[0]);
     await call('POST', `/zenith-route/${routeId3}/stops/1/arrive`, drv.token);
     await pool.query(`UPDATE zenith_route_stops SET wait_started_at = NOW(3) - INTERVAL 6 MINUTE WHERE route_id = ? AND seq_order = 1`, [routeId3]);
     r = await notDelivered(drv.token, routeId3, 1);
@@ -172,6 +177,7 @@ const main = async () => {
     check('la espera se topa en 5 min = S/1.00 (2 min facturables)', r.json.route?.waitPrice === 1, r.json.route);
     check('la ruta sigue en curso: se generó una parada de RETORNO', r.json.route?.status === 'IN_PROGRESS' && r.json.route?.stops?.some((s: J) => s.kind === 'RETURN'), r.json.route);
     const returnStop = r.json.route.stops.find((s: J) => s.kind === 'RETURN');
+    await moveTo(drv.token, pickup);
     r = await call('POST', `/zenith-route/${routeId3}/stops/${returnStop.seq}/delivered`, drv.token);
     check('al cerrar el retorno, la ruta termina COMPLETED', r.json.route?.status === 'COMPLETED', r.json.route);
     check('precio final: base S/5.00 + espera S/1.00 + retorno S/1.00 = S/7.00', r.json.route?.totalPrice === 7, r.json.route);
