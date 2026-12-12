@@ -15,6 +15,7 @@ import { getPool, withTransaction } from '../config/mysql';
 import { HttpError } from './http-error';
 import { notify, PendingNotice } from '../realtime/bus';
 import { DriverRewardsService } from './driver-rewards.service';
+import { getNumberSetting } from './settings.service';
 
 export type TipCustody = 'DIRECT' | 'CUSTODY';
 export type TipLevel = 'BUENO' | 'ESTRELLA' | 'SOLIDARIO';
@@ -98,6 +99,15 @@ export class TipService {
   static async giveTip(rideId: string, passengerId: string, amount: number, custody: TipCustody): Promise<{ tip: TipView; reputation: ReputationView }> {
     if (!Number.isFinite(amount) || amount <= 0) throw new HttpError(400, 'Monto de propina inválido.');
     if (custody !== 'DIRECT' && custody !== 'CUSTODY') throw new HttpError(400, 'Forma de propina inválida.');
+    // Tope por propina (app_settings.tip_max_amount, S/ 50 si no está). Antes no había ninguno: se aceptaba S/ 5,000.
+    const maxTip = await getNumberSetting('tip_max_amount', 50);
+    if (amount > maxTip) throw new HttpError(400, `La propina máxima es S/ ${maxTip.toFixed(2)}.`);
+    // La propina "por la app" se suma a lo que Zénith le deposita al motorizado el lunes, pero hoy no hay
+    // ningún cobro al cliente: Zénith la pagaría de su bolsillo. Queda apagada hasta que exista el cobro
+    // (app_settings.tip_custody_enabled = 1 la vuelve a encender).
+    if (custody === 'CUSTODY' && (await getNumberSetting('tip_custody_enabled', 0)) !== 1) {
+      throw new HttpError(400, 'Por ahora la propina se da en mano (efectivo, Yape o Plin) directamente al motorizado.');
+    }
     const points = Math.round(amount * 10);
 
     const notices: PendingNotice[] = [];

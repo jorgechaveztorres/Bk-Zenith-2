@@ -155,9 +155,20 @@ const main = async () => {
     await pool.query(`DELETE FROM users WHERE id = ?`, [otro.id]);
     await pool.query(`DELETE FROM otp_codes WHERE phone = 'prueba.otromotopropina@zenith.test'`);
 
-    console.log('Propina en custodia (pagada por app): se acumula en la billetera, depósito el lunes');
+    console.log('Propina en custodia apagada por defecto (aún no hay cobro al cliente)');
     rideId = await completeARide(cli.token, drv.token);
     r = await call('POST', `/tips/rides/${rideId}/tip`, cli.token, { amount: 5, custody: 'CUSTODY' });
+    check('sin tip_custody_enabled, la propina "por la app" se rechaza', r.status === 400, r.json);
+    r = await call('POST', `/tips/rides/${rideId}/tip`, cli.token, { amount: 51, custody: 'DIRECT' });
+    check('una propina mayor al tope (S/ 50) se rechaza', r.status === 400, r.json);
+
+    console.log('Propina en custodia (pagada por app, con tip_custody_enabled = 1): se acumula en la billetera, depósito el lunes');
+    await pool.query(`INSERT INTO app_settings (setting_key, setting_value) VALUES ('tip_custody_enabled','1')
+                       ON DUPLICATE KEY UPDATE setting_value = '1'`);
+    clearSettingsCache();
+    r = await call('POST', `/tips/rides/${rideId}/tip`, cli.token, { amount: 5, custody: 'CUSTODY' });
+    await pool.query(`DELETE FROM app_settings WHERE setting_key = 'tip_custody_enabled'`);
+    clearSettingsCache();
     check('crea la propina en custodia: 50 puntos', r.status === 201 && r.json.tip?.points === 50, r.json);
     check('reputación: 70 puntos, sigue BUENO', r.json.reputation?.points === 70, r.json.reputation);
     const [walletAfterCustody] = await pool.query<import('mysql2').RowDataPacket[]>('SELECT tip_custody_pending FROM wallets WHERE driver_id = ?', [drv.id]);
