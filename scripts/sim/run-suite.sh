@@ -8,12 +8,12 @@ OUT=${SIM_OUT:-sim-out}; mkdir -p "$OUT"
 SUMMARY="$OUT/resumen.md"
 files=(scripts/test-*-mysql.ts)
 # Primero la simulación completa (base limpia), luego las pruebas por módulo.
-[ "${1:-}" = "--solo-modulos" ] || files=(scripts/sim/simulacion-trujillo.ts "${files[@]}")
+[ "${1:-}" = "--solo-modulos" ] || files=(scripts/sim/simulacion-trujillo.ts scripts/sim/dia-normal.ts "${files[@]}")
 echo "| Prueba | PASS | FAIL | Estado |" > "$SUMMARY"; echo "|---|---|---|---|" >> "$SUMMARY"
 total_fail=0
 for f in "${files[@]}"; do
   name=$(basename "$f" .ts)
-  timeout 300 npx tsx "$f" > "$OUT/$name.log" 2>&1; code=$?
+  timeout 900 npx tsx "$f" > "$OUT/$name.log" 2>&1; code=$?
   p=$(grep -c '\[PASS\]' "$OUT/$name.log"); fl=$(grep -c '\[FAIL\]' "$OUT/$name.log")
   if [ $code -eq 0 ] && [ "$fl" -eq 0 ]; then st="✅"; else st="❌"; total_fail=$((total_fail+1)); fi
   echo "| $name | $p | $fl | $st |" >> "$SUMMARY"

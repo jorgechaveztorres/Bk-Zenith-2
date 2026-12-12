@@ -63,6 +63,13 @@ jobs:
           SIM_OUT: sim-out
         run: npx tsx scripts/sim/simulacion-trujillo.ts > sim-out-sim.log 2>&1
 
+      - name: Un día normal (14 escenarios de la calle)
+        id: dianormal
+        continue-on-error: true
+        env:
+          SIM_OUT: sim-out
+        run: npx tsx scripts/sim/dia-normal.ts > sim-out-dia-normal.log 2>&1
+
       - name: Pruebas por módulo (informativas)
         continue-on-error: true
         env:
@@ -74,6 +81,8 @@ jobs:
         run: |
           {
             cat sim-out/bitacora-simulacion.md 2>/dev/null || echo "La simulación no dejó bitácora; revisa el log."
+            echo ""
+            cat sim-out/bitacora-dia-normal.md 2>/dev/null || echo "El día normal no dejó bitácora; revisa el log."
             echo ""
             echo "## Pruebas por módulo (informativas)"
             cat sim-out/resumen.md 2>/dev/null || echo "Sin resumen."
@@ -87,12 +96,17 @@ jobs:
           path: |
             sim-out/
             sim-out-sim.log
+            sim-out-dia-normal.log
           retention-days: 14
 
-      - name: Resultado final (según la simulación)
+      - name: Resultado final (simulación y día normal)
         if: always()
         run: |
+          ok=1
           if [ "${{ steps.sim.outcome }}" != "success" ]; then
-            echo "::error::La simulación tiene fallas; ver el resumen."
-            exit 1
+            echo "::error::La simulación de Trujillo tiene fallas; ver el resumen."; ok=0
           fi
+          if [ "${{ steps.dianormal.outcome }}" != "success" ]; then
+            echo "::error::El día normal encontró fallas de la app; ver el resumen."; ok=0
+          fi
+          [ $ok -eq 1 ]
