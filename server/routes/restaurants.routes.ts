@@ -3,7 +3,10 @@ import { requireSession, SessionRequest } from '../middlewares/session.middlewar
 import { RestaurantService } from '../services/restaurant.service';
 import { RideService } from '../services/ride.service';
 import { HttpError } from '../services/http-error';
-import type { ServerQuoteResult } from '../services/pricing.service';
+import { getGeodesicDistance, type ServerQuoteResult } from '../services/pricing.service';
+
+/** La cotización de un pedido de comida debe salir del restaurante (margen por el pin del mapa). */
+const FOOD_ORIGIN_MAX_KM = 0.3;
 
 const router = Router();
 router.use(requireSession);
@@ -37,6 +40,16 @@ router.get('/:id/menu', handle(async (req) => ({ menu: await RestaurantService.l
 router.post('/:id/orders', handle(async (req) => {
   const restaurantId = req.params.id;
   const { restaurant, priced, subtotal } = await RestaurantService.priceOrderItems(restaurantId, req.body?.items);
+
+  // Antes no se comparaba el origen de la cotización con el restaurante: se podía pedir comida con una
+  // cotización que salía de Huanchaco (10 km) y el motorizado iba a recoger a otro lado. La firma de la
+  // cotización la revisa después requestRide, así que el origen no se puede inventar.
+  const origin = (req.body?.quote as ServerQuoteResult | undefined)?.origin;
+  const oLat = Number(origin?.lat), oLng = Number(origin?.lng);
+  if (!Number.isFinite(oLat) || !Number.isFinite(oLng)
+      || getGeodesicDistance(oLat, oLng, Number(restaurant.lat), Number(restaurant.lng)) > FOOD_ORIGIN_MAX_KM) {
+    throw new HttpError(400, 'La cotización no sale del restaurante. Vuelve a cotizar desde el restaurante.');
+  }
 
   const r = await RideService.requestRide({
     quote: req.body?.quote as ServerQuoteResult,
