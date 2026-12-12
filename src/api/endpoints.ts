@@ -658,7 +658,9 @@ export const AdminDriverRewardsApi = {
 
 // ---------------------------------------------------------------- Direcciones (OpenStreetMap vía servidor)
 export const GeoApi = {
-  search: async (q: string) => (await api<{ results: Place[] }>('GET', `/geo/search?q=${encodeURIComponent(q)}`)).results,
+  /** alcance 'pais': todo el Perú (destino de un taxi que sale de la ciudad). Sin alcance: solo la ciudad. */
+  search: async (q: string, alcance?: 'pais') =>
+    (await api<{ results: Place[] }>('GET', `/geo/search?q=${encodeURIComponent(q)}${alcance ? `&alcance=${alcance}` : ''}`)).results,
   reverse: async (lat: number, lng: number) =>
     (await api<{ place: Place }>('GET', `/geo/reverse?lat=${lat}&lng=${lng}`)).place,
   /** Autocompletado Google Places (sin costo dentro de la sesión de sessionToken). */

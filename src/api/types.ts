@@ -597,6 +597,9 @@ export interface ApiOffer {
   tripDistanceKm: number | null;
   paymentMethod: string;
   passengerReputation: 'BUENO' | 'REGULAR' | 'TIRANO';
+  /** Taxi cuyo destino sale de la ciudad: se muestra antes de aceptar. */
+  outOfCity?: boolean;
+  outOfCityNotice?: string | null;
 }
 
 export interface ApiWallet {

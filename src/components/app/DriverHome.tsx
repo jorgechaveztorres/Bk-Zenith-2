@@ -521,6 +521,11 @@ export default function DriverHome({ user }: { user: ApiUser }) {
           <Row label="Pago" value={PAYMENT_LABEL[offer.paymentMethod] || offer.paymentMethod} />
           <PlaceLine tag="Recojo" address={offer.origin.address} />
           <PlaceLine tag="Entrega" address={offer.destination.address} />
+          {offer.outOfCity && offer.outOfCityNotice && (
+            <p className="rounded-lg border border-[#B8860B] bg-[#B8860B]/10 p-2 text-sm font-bold text-[#B8860B]">
+              {offer.outOfCityNotice}
+            </p>
+          )}
           {offer.passengerReputation !== 'BUENO' && (
             <p className="text-xs text-zenith-error">
               {offer.passengerReputation === 'TIRANO' ? 'Este cliente cancela mucho.' : 'Este cliente ha cancelado antes.'}
