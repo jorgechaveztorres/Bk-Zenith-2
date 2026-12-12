@@ -455,6 +455,8 @@ export class ZenithRouteService {
       if (route.driver_id !== driverId) throw new HttpError(403, 'Esta ruta no es tuya.');
       if (route.status !== 'IN_PROGRESS') throw new HttpError(400, 'La ruta no está en curso.');
       const stop = await lockStop(conn, routeId, seq);
+      // Una parada ya cerrada no se vuelve a cerrar: antes un segundo "entregado" cobraba la espera otra vez.
+      if (stop.status === 'DELIVERED' || stop.status === 'NOT_DELIVERED') throw new HttpError(409, 'Esta parada ya está cerrada.');
       await assertAtStop(conn, driverId, stop);
       const waitSeconds = stop.wait_started_at
         ? Math.max(0, Math.floor((Date.now() - new Date(stop.wait_started_at).getTime()) / 1000))
@@ -487,10 +489,11 @@ export class ZenithRouteService {
       if (route.driver_id !== driverId) throw new HttpError(403, 'Esta ruta no es tuya.');
       if (route.status !== 'IN_PROGRESS') throw new HttpError(400, 'La ruta no está en curso.');
       const stop = await lockStop(conn, routeId, seq);
+      if (stop.status === 'DELIVERED' || stop.status === 'NOT_DELIVERED') throw new HttpError(409, 'Esta parada ya está cerrada.');
+      // "Cliente no salió" solo después de llegar: antes, sin haber llegado, se cobraba la espera máxima (5 min).
+      if (!stop.wait_started_at) throw new HttpError(400, 'Primero marca que llegaste a la parada y espera al cliente.');
       await assertAtStop(conn, driverId, stop);
-      const waitSeconds = stop.wait_started_at
-        ? Math.max(0, Math.floor((Date.now() - new Date(stop.wait_started_at).getTime()) / 1000))
-        : WAIT_MAX_SECONDS;
+      const waitSeconds = Math.max(0, Math.floor((Date.now() - new Date(stop.wait_started_at).getTime()) / 1000));
       const waitCharge = calcWaitCharge(waitSeconds);
       await conn.execute(
         `UPDATE zenith_route_stops SET status = 'NOT_DELIVERED', wait_seconds = ?, evidence_photo_path = ? WHERE route_id = ? AND seq_order = ?`,
