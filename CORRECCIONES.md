@@ -202,7 +202,7 @@ El primer informe decía que el contador de intentos del código de "olvidé mi 
 - **Síntoma:** un motorizado en Huanchaco mandaba la Plaza de Armas al segundo siguiente y el servidor lo aceptaba, así que recibía pedidos de la Plaza.
 - **Cambio (`server/services/driver.service.ts`, `updatePresence`):** se compara con la última posición guardada y el tiempo que pasó. Si el salto es de 1 km o más **y** la velocidad sería mayor a 180 km/h → 400 "Tu ubicación saltó X km en Y segundos…" y la posición no se guarda. Saltos cortos (ruido normal del GPS) no cuentan, y tras un rato sin GPS el salto se permite (10 km después de 4 minutos, por ejemplo).
 - **Ajustes en `app_settings`:** `gps_max_speed_kmh` (180) y `gps_min_jump_km` (1).
-- **Pruebas:** el simulador y 5 pruebas por módulo movían al motorizado de un punto a otro al instante. Ahora el simulador "simula el viaje" (corre hacia atrás su último GPS lo que tardaría una moto), y `test-cancellation`, `test-sos-delivery-driver`, `test-sos-taxi-driver` y `test-sos-taxi-passenger` apagan el freno solo mientras corren (`gps_max_speed_kmh = 100000`) y lo borran al terminar. Estos cambios son solo de pruebas; no los lleves a producción.
+- **Pruebas:** el simulador y 5 pruebas por módulo movían al motorizado de un punto a otro al instante. Ahora el simulador "simula el viaje" (corre hacia atrás su último GPS lo que tardaría una moto), y `test-cancellation`, `test-sos-delivery-driver`, `test-sos-taxi-driver` y `test-sos-taxi-passenger` apagan el freno solo mientras corren (`gps_max_speed_kmh = 1000000000`) y lo borran al terminar. Estos cambios son solo de pruebas; no los lleves a producción.
 - **Prueba (escena G):** "un salto de GPS de 10 km en un segundo (GPS falso) se rechaza" en PASS.
 
 ### 14. Claves equivocadas desde muchas IPs (`0df6ea5`)
@@ -222,4 +222,4 @@ El primer informe decía que el contador de intentos del código de "olvidé mi 
 - Trujillo: 45 OK, 0 fallas.
 - Al límite: 106 PASS, 0 FAIL (al empezar 75 / 28; se agregaron 2 pruebas del bloqueo de cuenta).
 - `scripts/test-zenith-route-mysql.ts`: 25 OK, 0 fallas.
-- Pruebas por módulo: mismo resultado que antes de estas correcciones. `test-tips`, `test-wallet`, `test-food`, `test-auth` y otras ya fallaban antes (usan el registro y el GPS viejos), así que la verificación real de esas partes es el simulador. `test-sos-taxi-driver` tiene una línea que a veces falla por tiempos ("el ciclo de despacho detecta que venció la búsqueda"), también antes de estos cambios.
+- Pruebas por módulo: mismo resultado que antes de estas correcciones. `test-tips`, `test-wallet`, `test-food`, `test-auth` y otras ya fallaban antes (usan el registro y el GPS viejos), así que la verificación real de esas partes es el simulador.
