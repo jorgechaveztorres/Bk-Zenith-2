@@ -32,132 +32,9 @@ var import_express22 = __toESM(require("express"), 1);
 var import_helmet = __toESM(require("helmet"), 1);
 var import_cors = __toESM(require("cors"), 1);
 var import_express_rate_limit = __toESM(require("express-rate-limit"), 1);
-var onPath = (segment, handler) => (req, res, next) => req.path.includes(segment) ? handler(req, res, next) : next();
-var configureSecurity = (app) => {
-  app.use((0, import_helmet.default)({
-    contentSecurityPolicy: false,
-    frameguard: false,
-    crossOriginEmbedderPolicy: false,
-    crossOriginOpenerPolicy: false,
-    crossOriginResourcePolicy: false
-  }));
-  const allowed = (process.env.FRONTEND_URL || "").split(",").map((s) => s.trim()).filter(Boolean);
-  const origins = allowed.length ? [...allowed, "https://localhost", "capacitor://localhost", "http://localhost"] : "*";
-  app.use((0, import_cors.default)({
-    origin: process.env.NODE_ENV === "production" ? origins : "*",
-    methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-    allowedHeaders: ["Content-Type", "Authorization"]
-  }));
-  const limiter = (0, import_express_rate_limit.default)({
-    windowMs: 15 * 60 * 1e3,
-    // 15 minutes
-    max: 100,
-    // Limit each IP to 100 requests per `window`
-    standardHeaders: true,
-    legacyHeaders: false,
-    message: { success: false, message: "Demasiadas solicitudes, intente de nuevo m\xE1s tarde." }
-  });
-  app.use(onPath("/api/", limiter));
-  const paymentLimiter = (0, import_express_rate_limit.default)({
-    windowMs: 15 * 60 * 1e3,
-    max: 10,
-    message: { success: false, message: "L\xEDmite de intentos de pago excedido." }
-  });
-  app.use(onPath("/api/payments", paymentLimiter));
-  app.use(onPath("/api/settlements", paymentLimiter));
-};
-
-// server/middlewares/observability.middleware.ts
-var import_crypto = __toESM(require("crypto"), 1);
-
-// server/services/logger.service.ts
-var REDACT_KEYS = /pass|contrase|token|secret|clave|authorization|dni|otp|pin\b|tarjeta|card|cvv|cvc|hmac|hash/i;
-var redact = (value, depth = 0) => {
-  if (value == null || depth > 5) return value;
-  if (Array.isArray(value)) return value.map((v) => redact(v, depth + 1));
-  if (typeof value === "object") {
-    const out = {};
-    for (const [k, v] of Object.entries(value)) {
-      out[k] = REDACT_KEYS.test(k) ? "[REDACTADO]" : redact(v, depth + 1);
-    }
-    return out;
-  }
-  return value;
-};
-var write = (level, message, meta) => {
-  const entry = {
-    ts: (/* @__PURE__ */ new Date()).toISOString(),
-    level,
-    message,
-    ...meta ? redact(meta) : {}
-  };
-  const line = JSON.stringify(entry);
-  if (level === "error") console.error(line);
-  else if (level === "warn") console.warn(line);
-  else console.log(line);
-};
-var logger = {
-  info: (message, meta) => write("info", message, meta),
-  warn: (message, meta) => write("warn", message, meta),
-  error: (message, meta) => write("error", message, meta),
-  /** Expuesto solo para pruebas (verificar la redacción sin depender de console.*). */
-  _redactForTest: redact
-};
-
-// server/middlewares/observability.middleware.ts
-var requestContext = (req, res, next) => {
-  const id = import_crypto.default.randomUUID();
-  req.id = id;
-  res.setHeader("X-Request-Id", id);
-  const startedAt = Date.now();
-  res.on("finish", () => {
-    logger.info("http_request", {
-      requestId: id,
-      method: req.method,
-      path: req.path,
-      status: res.statusCode,
-      durationMs: Date.now() - startedAt
-    });
-  });
-  next();
-};
-
-// server/services/http-error.ts
-var HttpError = class extends Error {
-  constructor(statusCode, message) {
-    super(message);
-    this.statusCode = statusCode;
-  }
-};
-
-// server/middlewares/error.middleware.ts
-var notFoundHandler = (req, res) => {
-  res.status(404).json({ success: false, message: "Ruta no encontrada." });
-};
-var errorHandler = (err, req, res, next) => {
-  if (res.headersSent) return next(err);
-  const isHttpError = err instanceof HttpError;
-  const statusCode = isHttpError ? err.statusCode : 500;
-  const message = isHttpError ? err.message : "Error del servidor. Intenta de nuevo.";
-  logger.error("unhandled_route_error", {
-    requestId: req.id,
-    method: req.method,
-    path: req.path,
-    status: statusCode,
-    error: err instanceof Error ? err.message : String(err),
-    stack: err instanceof Error ? err.stack : void 0
-  });
-  res.status(statusCode).json({ success: false, message });
-};
-
-// server/routes/index.ts
-var import_express21 = require("express");
-
-// server/routes/ride.routes.ts
-var import_express = require("express");
 
 // server/services/auth.service.ts
-var import_crypto3 = __toESM(require("crypto"), 1);
+var import_crypto2 = __toESM(require("crypto"), 1);
 var import_fs2 = __toESM(require("fs"), 1);
 var import_path2 = __toESM(require("path"), 1);
 var import_bcryptjs = __toESM(require("bcryptjs"), 1);
@@ -265,7 +142,17 @@ var getEmailSender = () => {
 };
 
 // server/services/whatsapp.service.ts
-var import_crypto2 = __toESM(require("crypto"), 1);
+var import_crypto = __toESM(require("crypto"), 1);
+
+// server/services/http-error.ts
+var HttpError = class extends Error {
+  constructor(statusCode, message) {
+    super(message);
+    this.statusCode = statusCode;
+  }
+};
+
+// server/services/whatsapp.service.ts
 var WA_CODE_LENGTH = 4;
 var CODE_TTL_MIN = 10;
 var MAX_ATTEMPTS = 3;
@@ -333,7 +220,7 @@ var getWhatsappSender = () => {
   if (process.env.WHATSAPP_PROVIDER === "console" && process.env.NODE_ENV !== "production") return new ConsoleSender();
   throw new HttpError(503, "La verificaci\xF3n por WhatsApp a\xFAn no est\xE1 disponible. Intenta m\xE1s tarde.");
 };
-var hashCode = (phone, purpose, code) => import_crypto2.default.createHash("sha256").update(`${jwtSecret()}|wa|${phone}|${purpose}|${code}`).digest("hex");
+var hashCode = (phone, purpose, code) => import_crypto.default.createHash("sha256").update(`${jwtSecret()}|wa|${phone}|${purpose}|${code}`).digest("hex");
 var assertNotLocked = async (exec, phone) => {
   const [rows] = await exec.query(
     "SELECT TIMESTAMPDIFF(MINUTE, NOW(3), locked_until) AS mins FROM whatsapp_otp_locks WHERE phone = ? AND locked_until > NOW(3)",
@@ -363,7 +250,7 @@ var sendWhatsappCode = async (phone, purpose) => {
     throw new HttpError(429, `Pediste demasiados c\xF3digos. Este n\xFAmero queda bloqueado ${LOCK_MINUTES} min.`);
   }
   const sender2 = getWhatsappSender();
-  const code = import_crypto2.default.randomInt(0, 10 ** WA_CODE_LENGTH).toString().padStart(WA_CODE_LENGTH, "0");
+  const code = import_crypto.default.randomInt(0, 10 ** WA_CODE_LENGTH).toString().padStart(WA_CODE_LENGTH, "0");
   await pool2.execute("UPDATE whatsapp_otps SET used_at = NOW(3) WHERE phone = ? AND purpose = ? AND used_at IS NULL", [phone, purpose]);
   await pool2.execute(
     `INSERT INTO whatsapp_otps (phone, purpose, code_hash, expires_at) VALUES (?, ?, ?, NOW(3) + INTERVAL ${CODE_TTL_MIN} MINUTE)`,
@@ -384,7 +271,7 @@ var consumeWhatsappCode = async (conn, phone, purpose, code) => {
   );
   const otp = rows[0];
   if (!otp) throw new HttpError(400, "El c\xF3digo venci\xF3 o no existe. Pide uno nuevo.");
-  const ok = import_crypto2.default.timingSafeEqual(Buffer.from(String(otp.code_hash), "hex"), Buffer.from(hashCode(phone, purpose, code), "hex"));
+  const ok = import_crypto.default.timingSafeEqual(Buffer.from(String(otp.code_hash), "hex"), Buffer.from(hashCode(phone, purpose, code), "hex"));
   if (!ok) {
     const pool2 = getPool();
     const attempts = Number(otp.attempts) + 1;
@@ -657,7 +544,7 @@ var jwtSecret = () => {
   if (!s && file) {
     if (!import_fs2.default.existsSync(file)) {
       import_fs2.default.mkdirSync(import_path2.default.dirname(file), { recursive: true, mode: 448 });
-      import_fs2.default.writeFileSync(file, import_crypto3.default.randomBytes(64).toString("base64url"), { mode: 384, flag: "wx" });
+      import_fs2.default.writeFileSync(file, import_crypto2.default.randomBytes(64).toString("base64url"), { mode: 384, flag: "wx" });
     }
     s = import_fs2.default.readFileSync(file, "utf8").trim();
   }
@@ -665,7 +552,7 @@ var jwtSecret = () => {
   cachedSecret = s;
   return s;
 };
-var sha256 = (v) => import_crypto3.default.createHash("sha256").update(v).digest("hex");
+var sha256 = (v) => import_crypto2.default.createHash("sha256").update(v).digest("hex");
 var hashOtp = (email, purpose, code) => sha256(`${jwtSecret()}|${email}|${purpose}|${code}`);
 var EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 var normalizeEmail = (raw) => {
@@ -725,7 +612,7 @@ var issueOtp = async (email, purpose) => {
   if (last15 >= OTP_MAX_PER_15MIN || lastDay >= OTP_MAX_PER_DAY) {
     throw new AuthError(429, "Pediste muchos c\xF3digos. Espera unos minutos e int\xE9ntalo de nuevo.");
   }
-  const code = import_crypto3.default.randomInt(0, 1e6).toString().padStart(6, "0");
+  const code = import_crypto2.default.randomInt(0, 1e6).toString().padStart(6, "0");
   await pool2.execute(
     `INSERT INTO otp_codes (phone, purpose, code_hash, expires_at)
      VALUES (?, ?, ?, NOW(3) + INTERVAL ${OTP_TTL_MIN} MINUTE)`,
@@ -746,7 +633,7 @@ var consumeOtp = async (conn, email, purpose, code) => {
   if (Number(otp.attempts) >= OTP_MAX_ATTEMPTS) throw new AuthError(429, "Demasiados intentos. Pide un c\xF3digo nuevo.");
   const expected = Buffer.from(String(otp.code_hash), "hex");
   const given = Buffer.from(hashOtp(email, purpose, code), "hex");
-  if (!import_crypto3.default.timingSafeEqual(expected, given)) {
+  if (!import_crypto2.default.timingSafeEqual(expected, given)) {
     await conn.execute("UPDATE otp_codes SET attempts = attempts + 1 WHERE id = ?", [otp.id]);
     throw new AuthError(400, "C\xF3digo incorrecto.");
   }
@@ -755,7 +642,7 @@ var consumeOtp = async (conn, email, purpose, code) => {
 var createSession = async (conn, user, deviceInfo) => {
   const claims = { sub: user.id, role: user.role, adm: user.is_admin === 1 };
   const accessToken = import_jsonwebtoken.default.sign(claims, jwtSecret(), { expiresIn: ACCESS_TTL, issuer: "zenith" });
-  const refreshToken = import_crypto3.default.randomBytes(48).toString("base64url");
+  const refreshToken = import_crypto2.default.randomBytes(48).toString("base64url");
   const exec = conn ?? getPool();
   await exec.execute(
     `INSERT INTO refresh_tokens (user_id, token_hash, device_info, expires_at)
@@ -805,7 +692,7 @@ var completePhoneRegistration = async (input) => {
     await assertPhoneAvailable(conn, phone);
     if (email && await findByEmail(conn, email, true)) throw new AuthError(409, "Este correo ya tiene cuenta.");
     await consumeWhatsappCode(conn, phone, "REGISTER", input.code);
-    const id = import_crypto3.default.randomUUID();
+    const id = import_crypto2.default.randomUUID();
     const roleLabel = role === "driver" ? "MOTORIZADO" : "CLIENTE";
     await conn.execute(
       `INSERT INTO users (id, full_name, email, phone, dni, password_hash, role, roles_enabled, active_role,
@@ -966,6 +853,151 @@ var setEmergencyContactPhone = async (userId, rawPhone) => {
   if (!user) throw new AuthError(404, "Cuenta no encontrada.");
   return user;
 };
+
+// server/middlewares/security.middleware.ts
+var onPath = (segment, handler) => (req, res, next) => req.path.includes(segment) ? handler(req, res, next) : next();
+var configureSecurity = (app) => {
+  app.use((0, import_helmet.default)({
+    contentSecurityPolicy: false,
+    frameguard: false,
+    crossOriginEmbedderPolicy: false,
+    crossOriginOpenerPolicy: false,
+    crossOriginResourcePolicy: false
+  }));
+  const allowed = (process.env.FRONTEND_URL || "").split(",").map((s) => s.trim()).filter(Boolean);
+  const origins = allowed.length ? [...allowed, "https://localhost", "capacitor://localhost", "http://localhost"] : "*";
+  app.use((0, import_cors.default)({
+    origin: process.env.NODE_ENV === "production" ? origins : "*",
+    methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"]
+  }));
+  const sessionUser = (req) => {
+    const h = req.headers.authorization;
+    if (!h || !h.startsWith("Bearer ")) return null;
+    try {
+      return verifyAccessToken(h.slice(7)).sub;
+    } catch {
+      return null;
+    }
+  };
+  const isPresence = (req) => req.path.endsWith("/rides/driver/presence");
+  const limitKey = (req) => {
+    const user = sessionUser(req);
+    return user ? `u:${user}` : `ip:${(0, import_express_rate_limit.ipKeyGenerator)(req.ip || "")}`;
+  };
+  const tooMany = { success: false, message: "Demasiadas solicitudes, intente de nuevo m\xE1s tarde." };
+  const limiter = (0, import_express_rate_limit.default)({
+    windowMs: 15 * 60 * 1e3,
+    // 15 minutes
+    // Sin sesión: 100 por IP (igual que antes). Con sesión: 600 por usuario
+    // (cubre la consulta de respaldo cada 4-5 s si se cae el WebSocket).
+    limit: (req) => sessionUser(req) ? 600 : 100,
+    keyGenerator: limitKey,
+    skip: isPresence,
+    // el GPS del motorizado tiene su propio límite (abajo)
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: tooMany
+  });
+  app.use(onPath("/api/", limiter));
+  const presenceLimiter = (0, import_express_rate_limit.default)({
+    windowMs: 15 * 60 * 1e3,
+    limit: (req) => sessionUser(req) ? 1200 : 100,
+    keyGenerator: limitKey,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: tooMany
+  });
+  app.use(onPath("/rides/driver/presence", presenceLimiter));
+  const paymentLimiter = (0, import_express_rate_limit.default)({
+    windowMs: 15 * 60 * 1e3,
+    max: 10,
+    message: { success: false, message: "L\xEDmite de intentos de pago excedido." }
+  });
+  app.use(onPath("/api/payments", paymentLimiter));
+  app.use(onPath("/api/settlements", paymentLimiter));
+};
+
+// server/middlewares/observability.middleware.ts
+var import_crypto3 = __toESM(require("crypto"), 1);
+
+// server/services/logger.service.ts
+var REDACT_KEYS = /pass|contrase|token|secret|clave|authorization|dni|otp|pin\b|tarjeta|card|cvv|cvc|hmac|hash/i;
+var redact = (value, depth = 0) => {
+  if (value == null || depth > 5) return value;
+  if (Array.isArray(value)) return value.map((v) => redact(v, depth + 1));
+  if (typeof value === "object") {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      out[k] = REDACT_KEYS.test(k) ? "[REDACTADO]" : redact(v, depth + 1);
+    }
+    return out;
+  }
+  return value;
+};
+var write = (level, message, meta) => {
+  const entry = {
+    ts: (/* @__PURE__ */ new Date()).toISOString(),
+    level,
+    message,
+    ...meta ? redact(meta) : {}
+  };
+  const line = JSON.stringify(entry);
+  if (level === "error") console.error(line);
+  else if (level === "warn") console.warn(line);
+  else console.log(line);
+};
+var logger = {
+  info: (message, meta) => write("info", message, meta),
+  warn: (message, meta) => write("warn", message, meta),
+  error: (message, meta) => write("error", message, meta),
+  /** Expuesto solo para pruebas (verificar la redacción sin depender de console.*). */
+  _redactForTest: redact
+};
+
+// server/middlewares/observability.middleware.ts
+var requestContext = (req, res, next) => {
+  const id = import_crypto3.default.randomUUID();
+  req.id = id;
+  res.setHeader("X-Request-Id", id);
+  const startedAt = Date.now();
+  res.on("finish", () => {
+    logger.info("http_request", {
+      requestId: id,
+      method: req.method,
+      path: req.path,
+      status: res.statusCode,
+      durationMs: Date.now() - startedAt
+    });
+  });
+  next();
+};
+
+// server/middlewares/error.middleware.ts
+var notFoundHandler = (req, res) => {
+  res.status(404).json({ success: false, message: "Ruta no encontrada." });
+};
+var errorHandler = (err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  const isHttpError = err instanceof HttpError;
+  const statusCode = isHttpError ? err.statusCode : 500;
+  const message = isHttpError ? err.message : "Error del servidor. Intenta de nuevo.";
+  logger.error("unhandled_route_error", {
+    requestId: req.id,
+    method: req.method,
+    path: req.path,
+    status: statusCode,
+    error: err instanceof Error ? err.message : String(err),
+    stack: err instanceof Error ? err.stack : void 0
+  });
+  res.status(statusCode).json({ success: false, message });
+};
+
+// server/routes/index.ts
+var import_express21 = require("express");
+
+// server/routes/ride.routes.ts
+var import_express = require("express");
 
 // server/middlewares/session.middleware.ts
 var requireSession = (req, res, next) => {
