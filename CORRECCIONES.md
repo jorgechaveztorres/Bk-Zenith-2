@@ -222,4 +222,4 @@ El primer informe decía que el contador de intentos del código de "olvidé mi 
 - Trujillo: 45 OK, 0 fallas.
 - Al límite: 106 PASS, 0 FAIL (al empezar 75 / 28; se agregaron 2 pruebas del bloqueo de cuenta).
 - `scripts/test-zenith-route-mysql.ts`: 25 OK, 0 fallas.
-- Pruebas por módulo: mismo resultado que antes de estas correcciones. `test-tips`, `test-wallet`, `test-food`, `test-auth` y otras ya fallaban antes (usan el registro y el GPS viejos), así que la verificación real de esas partes es el simulador.
+- Pruebas por módulo: mismo resultado que antes de estas correcciones. `test-tips`, `test-wallet`, `test-food`, `test-auth` y otras ya fallaban antes (usan el registro y el GPS viejos), así que la verificación real de esas partes es el simulador. En GitHub Actions, `test-sos-taxi-driver` puede marcar 1 falla ("el ciclo de despacho detecta que venció la búsqueda"): es una carrera de tiempos de la propia prueba, que también sale con el código de antes de estas correcciones (comprobado con `6d95d94`).
