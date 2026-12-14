@@ -33,7 +33,8 @@
     "test:entrepreneur": "tsx scripts/test-entrepreneur-mysql.ts",
     "test:zenith-route": "tsx scripts/test-zenith-route-mysql.ts",
     "test:tips": "tsx scripts/test-tips-mysql.ts",
-    "test:driver-rewards": "tsx scripts/test-driver-rewards-mysql.ts"
+    "test:driver-rewards": "tsx scripts/test-driver-rewards-mysql.ts",
+    "test:vehicle-admission": "tsx scripts/test-vehicle-admission-mysql.ts"
   },
   "dependencies": {
     "@capacitor/android": "^8.5.2",

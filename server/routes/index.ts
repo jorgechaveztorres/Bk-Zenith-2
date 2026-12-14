@@ -19,6 +19,8 @@ import zenithRouteRoutes from './zenith-route.routes';
 import tipRoutes from './tip.routes';
 import driverRewardsRoutes from './driver-rewards.routes';
 import identityRoutes from './identity.routes';
+import vehicleRoutes from './vehicle.routes';
+import staffVehicleRoutes from './staff-vehicles.routes';
 
 const router = Router();
 
@@ -42,5 +44,7 @@ router.use('/zenith-route', zenithRouteRoutes);
 router.use('/tips', tipRoutes);
 router.use('/driver-rewards', driverRewardsRoutes);
 router.use('/identity', identityRoutes);
+router.use('/vehicles', vehicleRoutes);
+router.use('/staff/vehicles', staffVehicleRoutes);
 
 export default router;

@@ -5,6 +5,7 @@ import { DispatchService } from "./server/services/dispatch.service";
 import { WaitEscalationService } from "./server/services/wait-escalation.service";
 import { ScheduledTaxiService } from "./server/services/scheduled-taxi.service";
 import { DriverRewardsService } from "./server/services/driver-rewards.service";
+import { VehicleExpiryService } from "./server/services/vehicle-expiry.service";
 import { RealtimeHub, realtimePaths } from "./server/realtime/hub";
 import { assertEnvOrExit } from "./server/config/env-check";
 import { logger } from "./server/services/logger.service";
@@ -27,6 +28,7 @@ const gracefulShutdown = async (exitCode: number) => {
     WaitEscalationService.stopSweeper();
     ScheduledTaxiService.stopSweeper();
     DriverRewardsService.stopSweeper();
+    VehicleExpiryService.stopSweeper();
     if (httpServer) await new Promise<void>((resolve) => httpServer!.close(() => resolve()));
     await closePool();
   } catch (err) {
@@ -89,6 +91,8 @@ async function startServer() {
   if (process.env.DB_NAME) ScheduledTaxiService.startSweeper();
   // Barrido semanal de recompensas (racha sin cancelar -> +50 puntos).
   if (process.env.DB_NAME) DriverRewardsService.startSweeper();
+  // Barrido de vencimientos de vehículos TAXI (documentos, inspección, aviso previo).
+  if (process.env.DB_NAME) VehicleExpiryService.startSweeper();
 
   httpServer = app.listen(PORT, "0.0.0.0", () => {
     console.log(`Zénith Backend Server running on http://localhost:${PORT}`);
