@@ -273,13 +273,13 @@ const main = async () => {
     r = await call('POST', `/staff/vehicles/inspections/${inspectionId}/start`, insp.token);
     check('inicia la inspección', r.status === 200 && r.json.inspection?.status === 'IN_PROGRESS', r.json);
     const allOk = INSPECTION_ITEMS.map((i) => ({ key: i.key, result: 'APPROVED' }));
-    r = await call('PUT', `/staff/vehicles/inspections/${inspectionId}/items`, insp.token, { items: [{ key: 'tires', result: 'REJECTED' }] });
+    r = await call('POST', `/staff/vehicles/inspections/${inspectionId}/items`, insp.token, { items: [{ key: 'tires', result: 'REJECTED' }] });
     check('un punto rechazado sin comentario no se guarda', r.status === 400, r.json);
-    r = await call('PUT', `/staff/vehicles/inspections/${inspectionId}/items`, insp.token, { items: [...allOk.filter((i) => i.key !== 'tires'), { key: 'tires', result: 'REJECTED', comment: 'Llanta lisa' }] });
+    r = await call('POST', `/staff/vehicles/inspections/${inspectionId}/items`, insp.token, { items: [...allOk.filter((i) => i.key !== 'tires'), { key: 'tires', result: 'REJECTED', comment: 'Llanta lisa' }] });
     check('guarda los puntos', r.status === 200, r.json);
     r = await call('POST', `/staff/vehicles/inspections/${inspectionId}/submit`, insp.token, { recommendation: 'APPROVE', odometerKm: 85000 });
     check('no recomienda aprobar con un punto rechazado', r.status === 400, r.json);
-    await call('PUT', `/staff/vehicles/inspections/${inspectionId}/items`, insp.token, { items: [{ key: 'tires', result: 'APPROVED' }] });
+    await call('POST', `/staff/vehicles/inspections/${inspectionId}/items`, insp.token, { items: [{ key: 'tires', result: 'APPROVED' }] });
     r = await upload(`/staff/vehicles/inspections/${inspectionId}/photos`, insp.token, { slot: 'FRONT' }, uniqueJpeg(), 'image/jpeg');
     check('el inspector sube una foto nueva del frente', r.status === 200 && r.json.photos?.length === 1, r.json);
     r = await call('POST', `/staff/vehicles/inspections/${inspectionId}/submit`, insp.token, { recommendation: 'APPROVE', odometerKm: 85000, notes: 'Todo bien' });

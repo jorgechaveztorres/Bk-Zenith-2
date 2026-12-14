@@ -3,7 +3,7 @@
  * Reemplaza el UPDATE a mano por phpMyAdmin. Solo lo ve users.is_admin = 1.
  */
 import React, { useCallback, useEffect, useState } from 'react';
-import { ShieldCheck, Check, X, Phone, Wallet, ImageOff, Star, ShieldAlert, Siren, Clock, ListChecks, Users, MessageSquare, Navigation, LayoutDashboard, History, Settings as SettingsIcon, Store, DollarSign, ScrollText } from 'lucide-react';
+import { ShieldCheck, Check, X, Phone, Wallet, ImageOff, Star, ShieldAlert, Siren, Clock, ListChecks, Users, MessageSquare, Navigation, LayoutDashboard, History, Settings as SettingsIcon, Store, DollarSign, ScrollText, Car } from 'lucide-react';
 import { AdminApi, DriverDocumentsApi } from '../../api/endpoints';
 import { errorMessage, fetchProtectedImageUrl } from '../../api/http';
 import type { ApiDriverApplication, DriverReviewStatus } from '../../api/types';
@@ -24,6 +24,7 @@ import AdminRestaurants from './AdminRestaurants';
 import AdminFinance from './AdminFinance';
 import AdminAuditLog from './AdminAuditLog';
 import AdminIdentity from './AdminIdentity';
+import AdminVehicles from './AdminVehicles';
 
 /** Miniaturas de licencia/vehículo: solo pide las fotos si realmente existen. */
 function DriverPhotoThumbs({ driverId, hasLicense, hasVehicle }: { driverId: string; hasLicense: boolean; hasVehicle: boolean }) {
@@ -74,7 +75,7 @@ const TABS: { key: DriverReviewStatus; label: string }[] = [
 
 type SectionKey =
   | 'dashboard' | 'drivers' | 'users' | 'chats' | 'tracking' | 'rides' | 'settings' | 'restaurants' | 'finance' | 'auditlog'
-  | 'topups' | 'cancellations' | 'sos' | 'wait' | 'audit' | 'rewards' | 'identity';
+  | 'topups' | 'cancellations' | 'sos' | 'wait' | 'audit' | 'rewards' | 'identity' | 'vehicles';
 
 /** Solo para la barra lateral de escritorio (lg+); el grid de botones del celular no se toca. */
 const SIDEBAR_ITEMS: { key: SectionKey; label: string; icon?: React.ComponentType<{ size?: number }> }[] = [
@@ -82,6 +83,7 @@ const SIDEBAR_ITEMS: { key: SectionKey; label: string; icon?: React.ComponentTyp
   { key: 'drivers', label: 'Motorizados' },
   { key: 'users', label: 'Usuarios', icon: Users },
   { key: 'identity', label: 'Identidad', icon: ShieldCheck },
+  { key: 'vehicles', label: 'Vehículos taxi', icon: Car },
   { key: 'chats', label: 'Chats', icon: MessageSquare },
   { key: 'tracking', label: 'GPS', icon: Navigation },
   { key: 'rides', label: 'Pedidos', icon: History },
@@ -98,10 +100,7 @@ const SIDEBAR_ITEMS: { key: SectionKey; label: string; icon?: React.ComponentTyp
 ];
 
 export default function AdminHome() {
-  const [section, setSection] = useState<
-    'dashboard' | 'drivers' | 'users' | 'chats' | 'tracking' | 'rides' | 'settings' | 'restaurants' | 'finance' | 'auditlog'
-    | 'topups' | 'cancellations' | 'sos' | 'wait' | 'audit' | 'rewards'
-  >('dashboard');
+  const [section, setSection] = useState<SectionKey>('dashboard');
   const [tab, setTab] = useState<DriverReviewStatus>('PENDING');
   const [drivers, setDrivers] = useState<ApiDriverApplication[]>([]);
   const [loading, setLoading] = useState(true);
@@ -296,12 +295,19 @@ export default function AdminHome() {
         >
           <ShieldCheck size={12} />Identidad
         </button>
+        <button
+          type="button"
+          onClick={() => setSection('vehicles')}
+          className={`py-2 rounded-zn-sm border flex items-center justify-center gap-1.5 ${section === 'vehicles' ? 'border-primary text-primary bg-surface' : 'border-outline text-on-primary/70'}`}
+        >
+          <Car size={12} />Vehículos
+        </button>
       </div>
 
       {section === 'dashboard' ? <AdminDashboard /> : section === 'rides' ? <AdminRides /> : section === 'settings' ? <AdminSettings /> : section === 'restaurants' ? <AdminRestaurants /> : section === 'finance' ? <AdminFinance /> : section === 'auditlog' ? <AdminAuditLog />
         : section === 'users' ? <AdminUsers /> : section === 'chats' ? <AdminChats /> : section === 'tracking' ? <AdminTracking /> : section === 'topups' ? <AdminTopups /> : section === 'cancellations' ? <AdminCancellations />
         : section === 'sos' ? <AdminSos /> : section === 'wait' ? <AdminWaitEscalations />
-        : section === 'audit' ? <AdminAudit /> : section === 'rewards' ? <AdminRewardRedemptions /> : section === 'identity' ? <AdminIdentity /> : (
+        : section === 'audit' ? <AdminAudit /> : section === 'rewards' ? <AdminRewardRedemptions /> : section === 'identity' ? <AdminIdentity /> : section === 'vehicles' ? <AdminVehicles /> : (
       <>
       <div className="grid grid-cols-5 gap-1 text-[9px] uppercase font-bold">
         {TABS.map((t) => (

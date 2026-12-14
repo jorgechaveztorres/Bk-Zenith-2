@@ -9,6 +9,7 @@ import { errorMessage, fetchProtectedImageUrl } from '../../api/http';
 import type { ApiDriverProfile } from '../../api/types';
 import { Card, PrimaryButton, ErrorText, Row } from './ui';
 import TaxiChecklist from './TaxiChecklist';
+import MyVehicle from './MyVehicle';
 
 const STATUS_BADGE: Record<string, { text: string; icon: React.ReactNode; className: string }> = {
   PENDING: { text: 'Sin enviar', icon: <FileText size={13} />, className: 'text-on-primary/70 border-on-primary/20' },
@@ -187,7 +188,15 @@ export default function MyDocuments() {
 
       {canEdit && <PrimaryButton busy={busy} onClick={submit}>Enviar a revisión</PrimaryButton>}
 
-      {form.vehicleCategory === 'AUTO' && <TaxiChecklist />}
+      {form.vehicleCategory === 'AUTO' && (
+        <>
+          <MyVehicle />
+          <details className="zn-card">
+            <summary className="text-sm font-semibold text-on-surface cursor-pointer">Checklist taxi anterior</summary>
+            <div className="mt-3"><TaxiChecklist /></div>
+          </details>
+        </>
+      )}
     </div>
   );
 }

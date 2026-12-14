@@ -54,7 +54,7 @@ router.get('/inspection-items', h(async () => ({ items: VehicleInspectionService
 router.get('/inspections/mine', inspectors, h(async (req) => ({ inspections: await VehicleInspectionService.mine(staff(req)) })));
 router.get('/inspections/:id', inspectors, h((req) => VehicleInspectionService.get(String(req.params.id), staff(req))));
 router.post('/inspections/:id/start', inspectors, h((req) => VehicleInspectionService.start(String(req.params.id), staff(req))));
-router.put('/inspections/:id/items', inspectors, h((req) => VehicleInspectionService.saveItems(String(req.params.id), staff(req), req.body?.items)));
+router.post('/inspections/:id/items', inspectors, h((req) => VehicleInspectionService.saveItems(String(req.params.id), staff(req), req.body?.items)));
 router.post('/inspections/:id/photos', inspectors, singleFile('file'),
   h((req) => VehicleInspectionService.addPhoto(String(req.params.id), staff(req), req.body?.slot, req.file)));
 router.post('/inspections/:id/submit', inspectors, h((req) => VehicleInspectionService.submit(String(req.params.id), staff(req), req.body || {})));
