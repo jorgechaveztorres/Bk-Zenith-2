@@ -835,9 +835,11 @@ export class RideService {
     // soporte lo revise con el emprendedor.
     if (!opts.zeroPrice) {
       const { fraction } = RideService.proratedFareSoFar(ride);
-      const taxiMin = await getNumberSetting('taxi_min', 6.00);
+      // Piso del cobro prorrateado: el taxi usa su mínimo (taxi_min); delivery y comida conservan
+      // su piso de S/ 6.00 de siempre, para que el mínimo del taxi no cambie el delivery.
+      const floor = String(ride.order_type) === 'TAXI' ? await getNumberSetting('taxi_min', 5.00) : 6.00;
       const protectedPrice = Number(ride.protected_price) + Number(ride.extra_stop_fee || 0);
-      proratedFare = Math.min(protectedPrice, Math.max(taxiMin, Number((protectedPrice * fraction).toFixed(2))));
+      proratedFare = Math.min(protectedPrice, Math.max(floor, Number((protectedPrice * fraction).toFixed(2))));
     }
 
     await conn.execute(

@@ -156,18 +156,20 @@ export function calculateNormalFare(distanceKm: number): number {
 /**
  * Tarifa TAXI (autos convencionales): banderazo + soles/km + soles/min, con piso y techo.
  * Totalmente separada de calculateNormalFare() (moto): NO se toca esa tabla.
- * Parámetros ajustables desde app_settings sin recompilar (ver migración 018_taxi_module.sql):
+ * Parámetros ajustables desde app_settings sin recompilar (ver migraciones 018_taxi_module.sql y 034_taxi_modelo_b.sql):
  * taxi_fare_base, taxi_price_km, taxi_price_min, taxi_min, taxi_max.
+ * Lanzamiento (Modelo B, decisión del dueño del 14-12-2026): solo S/ 2.00 por km, sin banderazo ni cobro por
+ * minuto, y S/ 5.00 como mínimo de la carrera (piso, no se suma). Ej.: 8.14 km = S/ 16.28; 2 km = S/ 5.00.
  *
  * Viaje que sale de la ciudad (outOfCity = true): usa sus propios ajustes si existen y, si no, los de la ciudad:
  * taxi_out_fare_base, taxi_out_price_km, taxi_out_price_min. El techo taxi_max (pensado para la ciudad) NO se aplica;
  * su techo es taxi_out_max, y 0 o sin valor = sin techo. Los valores los fija el dueño (ver CORRECCIONES.md).
  */
 export async function calculateTaxiFare(distanceKm: number, durationMin: number, outOfCity: boolean = false): Promise<number> {
-  const base = await getNumberSetting('taxi_fare_base', 4.00);
-  const perKm = await getNumberSetting('taxi_price_km', 1.30);
-  const perMin = await getNumberSetting('taxi_price_min', 0.20);
-  const min = await getNumberSetting('taxi_min', 6.00);
+  const base = await getNumberSetting('taxi_fare_base', 0.00);
+  const perKm = await getNumberSetting('taxi_price_km', 2.00);
+  const perMin = await getNumberSetting('taxi_price_min', 0.00);
+  const min = await getNumberSetting('taxi_min', 5.00);
   const max = await getNumberSetting('taxi_max', 120.00);
 
   const d = Math.max(0, distanceKm);

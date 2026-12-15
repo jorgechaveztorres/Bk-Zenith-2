@@ -11,6 +11,7 @@ import { setRouteProvider, MockRouteProvider } from '../server/services/routes.s
 import { getPool, closePool } from '../server/config/mysql';
 import { DispatchService } from '../server/services/dispatch.service';
 import { clearSettingsCache } from '../server/services/settings.service';
+import { calculateTaxiFare, calculateNormalFare } from '../server/services/pricing.service';
 
 const inbox = new Map<string, string>();
 setEmailSender({ async send(to: string, _subject: string, text: string) { const m = text.match(/(\d{6})/); if (m) inbox.set(to, m[1]); } });
@@ -151,14 +152,25 @@ const main = async () => {
 
     // --- Prueba 4: precio TAXI cambia desde settings sin tocar código ---
     console.log('Prueba 4: precio TAXI configurable por settings');
+    const [kmRow] = await pool.query<import('mysql2').RowDataPacket[]>(`SELECT setting_value FROM app_settings WHERE setting_key = 'taxi_price_km'`);
+    const originalKm = String(kmRow[0]?.setting_value ?? '2.00');
     const before = await taxiQuote(cli.token);
     await pool.query(`UPDATE app_settings SET setting_value = '2.60' WHERE setting_key = 'taxi_price_km'`);
     clearSettingsCache();
     const after = await taxiQuote(cli.token);
     check('tarifa TAXI cambia al cambiar taxi_price_km (sin tocar código)', after.totalFare > before.totalFare, { before: before.totalFare, after: after.totalFare });
-    await pool.query(`UPDATE app_settings SET setting_value = '1.30' WHERE setting_key = 'taxi_price_km'`);
+    await pool.query(`UPDATE app_settings SET setting_value = ? WHERE setting_key = 'taxi_price_km'`, [originalKm]);
     clearSettingsCache();
     if (failed > 0) { stopped = true; throw new Error('STOP: prueba 4 falló'); }
+
+    // --- Prueba 4b: tarifa de lanzamiento Modelo B (migración 034) ---
+    console.log('Prueba 4b: tarifa TAXI Modelo B (S/ 2.00 por km, mínimo S/ 5)');
+    check('Moche a Plaza de Armas, 8.14 km en 19 min = S/ 16.28', (await calculateTaxiFare(8.14, 19)) === 16.28);
+    check('carrera de 2 km en 6 min = S/ 5.00 (mínimo)', (await calculateTaxiFare(2, 6)) === 5.00);
+    check('carrera de 2.5 km = S/ 5.00 exacto', (await calculateTaxiFare(2.5, 7)) === 5.00);
+    check('el tiempo ya no cambia el precio (8.14 km en 19 min y en 45 min)', (await calculateTaxiFare(8.14, 45)) === 16.28);
+    check('el delivery en moto no cambia (4.50 km = S/ 6.00)', calculateNormalFare(4.50) === 6.00);
+    if (failed > 0) { stopped = true; throw new Error('STOP: prueba 4b falló'); }
 
     // --- Prueba 5: 10 viajes TAXI simulados sin error de cobro ---
     // Servidor aparte: el limitador general (100 req/15min, no relacionado a TAXI)

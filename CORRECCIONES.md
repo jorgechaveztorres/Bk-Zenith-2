@@ -256,9 +256,9 @@ Kike: el límite de ciudad es para la **moto**; el **taxi** puede salir de la ci
 
   | Ajuste | Qué es | Si no existe |
   |---|---|---|
-  | `taxi_out_price_km` | soles por km fuera de la ciudad | usa `taxi_price_km` (S/ 1.30 hoy) |
-  | `taxi_out_price_min` | soles por minuto fuera de la ciudad | usa `taxi_price_min` (S/ 0.20 hoy) |
-  | `taxi_out_fare_base` | banderazo fuera de la ciudad | usa `taxi_fare_base` (S/ 4.00 hoy) |
+  | `taxi_out_price_km` | soles por km fuera de la ciudad | usa `taxi_price_km` (S/ 2.00 desde la migración 034) |
+  | `taxi_out_price_min` | soles por minuto fuera de la ciudad | usa `taxi_price_min` (S/ 0.00 desde la migración 034) |
+  | `taxi_out_fare_base` | banderazo fuera de la ciudad | usa `taxi_fare_base` (S/ 0.00 desde la migración 034) |
   | `taxi_out_max` | techo del precio fuera de la ciudad | sin techo (0) |
   | `taxi_out_max_km` | distancia máxima de un viaje fuera de la ciudad | sin tope (0) |
 
