@@ -12,7 +12,8 @@
 
 export type LogLevel = 'info' | 'warn' | 'error';
 
-const REDACT_KEYS = /pass|contrase|token|secret|clave|authorization|dni|otp|pin\b|tarjeta|card|cvv|cvc|hmac|hash/i;
+// phone/email/correo/teléfono/celular: un dato de contacto nunca va completo al log.
+const REDACT_KEYS = /pass|contrase|token|secret|clave|authorization|dni|otp|pin\b|tarjeta|card|cvv|cvc|hmac|hash|phone|email|correo|tel[eé]fono|celular/i;
 
 const redact = (value: unknown, depth = 0): unknown => {
   if (value == null || depth > 5) return value;

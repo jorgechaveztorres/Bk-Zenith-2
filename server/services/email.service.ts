@@ -2,16 +2,23 @@
  * Envío de correo (códigos de verificación de cuenta).
  *
  * EMAIL_PROVIDER=console -> modo prueba: NO envía nada, solo escribe el código en el log del servidor.
+ *                           Bloqueado en producción (NODE_ENV=production): ahí el envío falla con 503
+ *                           en vez de dejar códigos en el log.
  * EMAIL_PROVIDER=smtp    -> envío real vía SMTP (requiere SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS,
  *                           y EMAIL_FROM como remitente).
  */
+import { HttpError } from './http-error';
+import { isProduction, maskEmail } from './mask';
+
 export interface EmailSender {
   send(to: string, subject: string, text: string): Promise<void>;
 }
 
 class ConsoleEmail implements EmailSender {
   async send(to: string, subject: string, text: string) {
-    console.error(`[EMAIL-PRUEBA] a ${to} | ${subject}: ${text}`);
+    // Doble candado: aunque alguien la cree a mano, en producción nunca escribe el código.
+    if (isProduction()) throw new HttpError(503, 'El envío de correos no está configurado. Intenta más tarde.');
+    console.error(`[EMAIL-PRUEBA] a ${maskEmail(to)} | ${subject}: ${text}`);
   }
 }
 
@@ -48,7 +55,7 @@ class SmtpEmail implements EmailSender {
     try {
       await transport.sendMail({ from: this.from, to, subject, text });
     } catch (err) {
-      console.error(`[EMAIL-SMTP] No se pudo enviar a ${to}:`, (err as Error).message);
+      console.error(`[EMAIL-SMTP] No se pudo enviar a ${maskEmail(to)}:`, String((err as Error).message).replace(/[^\s<>"',;]+@[^\s<>"',;]+/g, '[correo]'));
       throw new Error('No se pudo enviar el correo. Intenta de nuevo en un momento.');
     }
   }
@@ -61,6 +68,8 @@ export const getEmailSender = (): EmailSender => {
   const provider = (process.env.EMAIL_PROVIDER || 'console').toLowerCase();
   switch (provider) {
     case 'console':
+      // Modo prueba: nunca en producción, porque escribiría los códigos en el log.
+      if (isProduction()) throw new HttpError(503, 'El envío de correos no está configurado. Intenta más tarde.');
       sender = new ConsoleEmail();
       break;
     case 'smtp':

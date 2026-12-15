@@ -60,6 +60,34 @@ export const checkEnv = (): EnvIssue[] => {
   if (!process.env.VAPID_PUBLIC_KEY || !process.env.VAPID_PRIVATE_KEY) {
     issues.push({ name: 'VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY', message: 'Las notificaciones push quedarán deshabilitadas (degradado, no fatal).', fatal: false });
   }
+  // Envío de códigos: en producción el modo prueba (console) queda apagado por código,
+  // así que sin proveedor real el login por correo responde 503. Aviso, no fatal, para
+  // no tumbar el resto de la app (taxi, delivery, pagos) por un correo sin configurar.
+  if (isProd) {
+    const emailProvider = (process.env.EMAIL_PROVIDER || 'console').trim().toLowerCase();
+    if (emailProvider !== 'smtp') {
+      issues.push({
+        name: 'EMAIL_PROVIDER',
+        message: 'No es "smtp": en producción no se envían ni se escriben en el log los códigos por correo; el login por correo responderá 503.',
+        fatal: false,
+      });
+    }
+    const smsProvider = (process.env.SMS_PROVIDER || 'console').trim().toLowerCase();
+    if (smsProvider === 'console') {
+      issues.push({
+        name: 'SMS_PROVIDER',
+        message: 'Está en modo prueba (console): en producción los SMS quedan apagados y responderán 503.',
+        fatal: false,
+      });
+    }
+    if ((process.env.WHATSAPP_PROVIDER || '').trim().toLowerCase() === 'console') {
+      issues.push({
+        name: 'WHATSAPP_PROVIDER',
+        message: 'Está en "console": se ignora en producción; bórrala para evitar confusiones.',
+        fatal: false,
+      });
+    }
+  }
   if (isProd && !process.env.FRONTEND_URL) {
     issues.push({ name: 'FRONTEND_URL', message: 'CORS quedará abierto a cualquier origen (*) en producción.', fatal: false });
   }

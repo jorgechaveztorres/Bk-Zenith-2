@@ -17,6 +17,7 @@ import crypto from 'crypto';
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { getPool } from '../config/mysql';
 import { HttpError } from './http-error';
+import { isProduction, maskPhone } from './mask';
 import { jwtSecret } from './auth.service';
 
 export type WhatsappPurpose = 'REGISTER' | 'RESET_PASSWORD' | 'VERIFY_PHONE';
@@ -89,7 +90,9 @@ class CloudApiSender implements WhatsappSender {
 
 class ConsoleSender implements WhatsappSender {
   async sendCode(phoneE164: string, code: string): Promise<void> {
-    console.error(`[WHATSAPP-PRUEBA] a ${phoneE164}: ${code} es tu código de verificación.`);
+    // Doble candado: aunque alguien la cree a mano, en producción nunca escribe el código.
+    if (isProduction()) throw new HttpError(503, 'La verificación por WhatsApp aún no está disponible. Intenta más tarde.');
+    console.error(`[WHATSAPP-PRUEBA] a ${maskPhone(phoneE164)}: ${code} es tu código de verificación.`);
   }
 }
 
@@ -110,7 +113,7 @@ export const getWhatsappSender = (): WhatsappSender => {
   if (token && phoneNumberId && template) {
     return new CloudApiSender(token, phoneNumberId, template, env('WHATSAPP_TEMPLATE_LANG') || 'es');
   }
-  if (process.env.WHATSAPP_PROVIDER === 'console' && process.env.NODE_ENV !== 'production') return new ConsoleSender();
+  if (process.env.WHATSAPP_PROVIDER === 'console' && !isProduction()) return new ConsoleSender();
   throw new HttpError(503, 'La verificación por WhatsApp aún no está disponible. Intenta más tarde.');
 };
 
