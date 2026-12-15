@@ -12,6 +12,7 @@ import { TipService } from '../services/tip.service';
 import { DriverRewardsService } from '../services/driver-rewards.service';
 import { HttpError } from '../services/http-error';
 import { ClientErrorService } from '../services/client-error.service';
+import { getRideHistory } from '../services/ride-history.service';
 
 const router = Router();
 router.use(requireSession);
@@ -38,6 +39,10 @@ router.get('/client-errors', handle(async (req) => ({
 })));
 router.get('/client-errors/:fingerprint', handle(async (req) => ({
   error: await ClientErrorService.latest(String(req.params.fingerprint)),
+})));
+
+router.get('/rides/:id/history', handle(async (req) => ({
+  history: await getRideHistory(String(req.params.id)),
 })));
 
 const VALID_VEHICLE: VehicleCategory[] = ['MOTO', 'AUTO'];

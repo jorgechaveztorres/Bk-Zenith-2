@@ -17,6 +17,7 @@ import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { getPool, withTransaction } from '../config/mysql';
 import { getNumberSetting } from './settings.service';
 import { notify, PendingNotice } from '../realtime/bus';
+import { recordRideStatus } from './ride-history.service';
 
 export interface DispatchCycleResult {
   dispatched: boolean;
@@ -110,6 +111,7 @@ export class DispatchService {
                solicitude_status = 'COMPLETED', completed_at = NOW(3) WHERE id = ?`,
             [leg1Fare, rideId]
           );
+          await recordRideStatus(conn, rideId, String(ride.status), 'ENDED_EARLY', 'system', null, 'BREAKDOWN_NO_TRANSFER');
           await conn.execute(
             `INSERT INTO operational_events (ride_id, actor_role, actor_id, action, result)
              VALUES (?, 'SYSTEM', 'system', 'RIDE_ENDED_BREAKDOWN_NO_TRANSFER', 'OK')`,
@@ -125,6 +127,7 @@ export class DispatchService {
           return { dispatched: false, rideId, status: 'EXPIRED' };
         }
         await conn.execute(`UPDATE rides SET status = 'EXPIRED', solicitude_status = 'CLOSED' WHERE id = ?`, [rideId]);
+        await recordRideStatus(conn, rideId, String(ride.status), 'EXPIRED', 'system', null, 'SEARCH_TIMEOUT');
         await logDispatch(conn, rideId, 'SEARCH_EXPIRED', 'Nadie aceptó el pedido dentro del tiempo de búsqueda.');
         notices.push({ userId: String(ride.passenger_id), event: { type: 'ride', rideId, status: 'EXPIRED' } });
         return { dispatched: false, rideId, status: 'EXPIRED' };

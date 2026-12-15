@@ -11,6 +11,7 @@ import { assertCanOrder } from './identity.service';
 import { recordCancellation, applyClientCancelPolicy, applyDriverCancelPolicy } from './cancellation-policy.service';
 import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { getPool, withTransaction } from '../config/mysql';
+import { recordRideStatus, HistoryActor } from './ride-history.service';
 import { verifyQuoteSignature, ServerQuoteResult, getGeodesicDistance } from './pricing.service';
 import { resolveCityFromCoordinates, coverageProblem } from './geo.service';
 import { DispatchService } from './dispatch.service';
@@ -378,6 +379,7 @@ export class RideService {
         throw err;
       }
       await event(conn, rideId, 'SOLICITANTE', input.passengerId, 'RIDE_REQUESTED');
+      await recordRideStatus(conn, rideId, null, 'SEARCHING_DRIVER', 'passenger', input.passengerId);
       const [rows] = await conn.query<RowDataPacket[]>('SELECT * FROM rides WHERE id = ?', [rideId]);
       return { ride: toRideView(rows[0]), otpCode, idempotent: false };
     });
@@ -495,6 +497,7 @@ export class RideService {
         [ride.id, driverId, assignmentId]
       );
       await event(conn, String(ride.id), 'MOTORIZADO', driverId, 'OFFER_ACCEPTED');
+      await recordRideStatus(conn, String(ride.id), String(ride.status), 'DRIVER_ASSIGNED', 'driver', driverId);
       const [rows] = await conn.query<RowDataPacket[]>('SELECT * FROM rides WHERE id = ?', [ride.id]);
       return toRideView(rows[0]);
     });
@@ -539,6 +542,7 @@ export class RideService {
       };
       await conn.execute(`UPDATE rides SET status = ?${extra[next] || ''} WHERE id = ?`, [next, rideId]);
       await event(conn, rideId, 'MOTORIZADO', driverId, `STATUS_${next}`);
+      await recordRideStatus(conn, rideId, String(ride.status), next, 'driver', driverId);
       const [rows] = await conn.query<RowDataPacket[]>('SELECT * FROM rides WHERE id = ?', [rideId]);
       return toRideView(rows[0]);
     });
@@ -568,6 +572,7 @@ export class RideService {
            solicitude_status = 'ACTIVE', started_at = NOW(3), driver_started_trip_at = NOW(3) WHERE id = ?`, [rideId]
       );
       await event(conn, rideId, 'MOTORIZADO', driverId, 'OTP_CHECK', 'OK');
+      await recordRideStatus(conn, rideId, String(ride.status), 'IN_PROGRESS', 'driver', driverId, 'PICKUP_CODE_OK');
       const [rows] = await conn.query<RowDataPacket[]>('SELECT * FROM rides WHERE id = ?', [rideId]);
       return { ok: true as const, ride: toRideView(rows[0]) };
     });
@@ -609,6 +614,7 @@ export class RideService {
            transit_status = 'AT_DESTINATION', solicitude_status = 'COMPLETED',
            destination_arrived_at = NOW(3), completed_at = NOW(3) WHERE id = ?`, [rideId]
       );
+      await recordRideStatus(conn, rideId, String(ride.status), 'COMPLETED', 'driver', driverId, 'DELIVERY_CODE_OK');
       await conn.execute(`UPDATE drivers_online SET status = 'AVAILABLE', current_ride_id = NULL WHERE driver_id = ?`, [driverId]);
       // + extra_stop_fee: parada extra por "me olvidé algo" aceptada (Fase 2 SOS pasajero, solo TAXI).
       // En un traspaso por avería, el primer tramo ya se le cobró al motorizado anterior.
@@ -700,9 +706,12 @@ export class RideService {
 
       await conn.execute(
         `UPDATE rides SET status = 'CANCELLED', solicitude_status = 'CANCELLED', cancelled_by = ?, cancel_reason = ?,
-           cancellation_fee = ?, cancellation_fee_reason = ? WHERE id = ?`,
+           cancelled_at = NOW(3), cancellation_fee = ?, cancellation_fee_reason = ? WHERE id = ?`,
         [userId, cleanText(reason, 255) ?? null, fee, fee > 0 ? feeReason : null, rideId]
       );
+      // El motivo escrito por la persona no va al historial (puede traer datos personales): solo un código.
+      await recordRideStatus(conn, rideId, String(ride.status), 'CANCELLED', isPassenger ? 'passenger' : 'driver', userId,
+        isPassenger ? (fee > 0 ? `PASSENGER_CANCEL_${feeReason}` : 'PASSENGER_CANCEL') : 'DRIVER_CANCEL');
       const [openOffers] = await conn.query<RowDataPacket[]>(`SELECT id, driver_id FROM assignments WHERE ride_id = ? AND status = 'OFFERED'`, [rideId]);
       for (const o of openOffers) {
         offerClosed.push({ userId: String(o.driver_id), event: { type: 'offer.closed', assignmentId: String(o.id), reason: 'CANCELLED' } });
@@ -765,9 +774,10 @@ export class RideService {
       const fee = await getNumberSetting('cancel_fee_arrived', 5);
       await conn.execute(
         `UPDATE rides SET status = 'CANCELLED', solicitude_status = 'CANCELLED', cancelled_by = ?, cancel_reason = 'Cliente no salió',
-           cancellation_fee = ?, cancellation_fee_reason = 'NO_SHOW' WHERE id = ?`,
+           cancelled_at = NOW(3), cancellation_fee = ?, cancellation_fee_reason = 'NO_SHOW' WHERE id = ?`,
         [driverId, fee, rideId]
       );
+      await recordRideStatus(conn, rideId, String(ride.status), 'CANCELLED', 'driver', driverId, 'NO_SHOW');
       await conn.execute(`UPDATE drivers_online SET status = 'AVAILABLE', current_ride_id = NULL WHERE driver_id = ?`, [driverId]);
       await WalletService.compensateDriver(
         conn, driverId, rideId, fee, `Compensación: cliente no salió a recoger, pedido #${rideId.slice(0, 8)}`
@@ -825,7 +835,7 @@ export class RideService {
   private static async endRideEarly(
     conn: PoolConnection, ride: RowDataPacket,
     reason: 'EMERGENCY' | 'FORGOT_ITEM_DECLINED' | 'BREAKDOWN_NO_TRANSFER' | 'DRIVER_MEDICAL_EMERGENCY' | 'PASSENGER_PAYMENT_REFUSAL' | 'PACKAGE_LOST_OR_DAMAGED',
-    opts: { skipDriverPayout?: boolean; zeroPrice?: boolean } = {}
+    opts: { skipDriverPayout?: boolean; zeroPrice?: boolean; actor?: { role: HistoryActor; id: string | null } } = {}
   ): Promise<number> {
     const rideId = String(ride.id);
     const driverId = ride.driver_id ? String(ride.driver_id) : null;
@@ -845,6 +855,8 @@ export class RideService {
          protected_price = ?, solicitude_status = 'COMPLETED', completed_at = NOW(3) WHERE id = ?`,
       [reason, proratedFare, rideId]
     );
+    await recordRideStatus(conn, rideId, String(ride.status), 'ENDED_EARLY',
+      opts.actor?.role ?? 'system', opts.actor?.id ?? null, reason);
     if (driverId) {
       // Tras un robo/accidente con el paquete o una emergencia médica del motorizado, queda
       // desconectado: no debe caerle otro pedido al instante. Se vuelve a conectar él mismo.
@@ -872,7 +884,7 @@ export class RideService {
       if (String(ride.order_type) !== 'TAXI') throw new HttpError(400, 'Esta opción es solo para viajes TAXI.');
       if (ride.status !== 'IN_PROGRESS') throw new HttpError(400, 'Solo puedes hacer esto con el viaje en curso.');
 
-      await RideService.endRideEarly(conn, ride, 'EMERGENCY');
+      await RideService.endRideEarly(conn, ride, 'EMERGENCY', { actor: { role: 'passenger', id: passengerId } });
       await conn.execute(
         `INSERT INTO emergency_events (ride_id, user_id, user_role, emergency_type, lat, lng, comment)
          VALUES (?, ?, 'SOLICITANTE', 'EMERGENCIA_PASAJERO', ?, ?, ?)`,
@@ -927,7 +939,7 @@ export class RideService {
         await event(conn, rideId, 'MOTORIZADO', driverId, 'FORGOT_ITEM_ACCEPTED');
       } else {
         await conn.execute(`UPDATE rides SET forgot_item_status = 'DECLINED' WHERE id = ?`, [rideId]);
-        await RideService.endRideEarly(conn, ride, 'FORGOT_ITEM_DECLINED');
+        await RideService.endRideEarly(conn, ride, 'FORGOT_ITEM_DECLINED', { actor: { role: 'driver', id: driverId } });
         await event(conn, rideId, 'MOTORIZADO', driverId, 'FORGOT_ITEM_DECLINED');
       }
       const [rows] = await conn.query<RowDataPacket[]>('SELECT * FROM rides WHERE id = ?', [rideId]);
@@ -1030,6 +1042,7 @@ export class RideService {
         [rideId, breakdownMsg]
       );
       await event(conn, rideId, 'MOTORIZADO', driverId, 'RIDE_BREAKDOWN_TRANSFER_REQUESTED');
+      await recordRideStatus(conn, rideId, String(ride.status), 'SEARCHING_DRIVER', 'driver', driverId, 'BREAKDOWN_TRANSFER');
       const [rows] = await conn.query<RowDataPacket[]>('SELECT * FROM rides WHERE id = ?', [rideId]);
       return toRideView(rows[0]);
     });
@@ -1052,7 +1065,7 @@ export class RideService {
       if (ride.driver_id !== driverId) throw new HttpError(403, 'Este pedido no es tuyo.');
       if (ride.status !== 'IN_PROGRESS') throw new HttpError(400, 'Solo puedes hacer esto con el viaje en curso.');
 
-      await RideService.endRideEarly(conn, ride, 'DRIVER_MEDICAL_EMERGENCY');
+      await RideService.endRideEarly(conn, ride, 'DRIVER_MEDICAL_EMERGENCY', { actor: { role: 'driver', id: driverId } });
       await conn.execute(
         `INSERT INTO emergency_events (ride_id, user_id, user_role, emergency_type, lat, lng, comment)
          VALUES (?, ?, 'MOTORIZADO', 'EMERGENCIA_MEDICA', ?, ?, ?)`,
@@ -1088,7 +1101,7 @@ export class RideService {
       // se deja el reporte para que soporte coordine con el emprendedor.
       const isEntrepreneur = String(ride.order_type) === 'DELIVERY' && ride.is_entrepreneur_delivery === 1;
 
-      const proratedFare = await RideService.endRideEarly(conn, ride, 'PASSENGER_PAYMENT_REFUSAL', { skipDriverPayout: true });
+      const proratedFare = await RideService.endRideEarly(conn, ride, 'PASSENGER_PAYMENT_REFUSAL', { skipDriverPayout: true, actor: { role: 'driver', id: driverId } });
       await WalletService.compensateDriver(
         conn, driverId, rideId, proratedFare,
         isEntrepreneur ? 'Cliente no pagó al emprendedor — compensación ZÉNITH por el reparto' : 'Pasajero no pagó — compensación ZÉNITH'
@@ -1140,7 +1153,7 @@ export class RideService {
       );
       if (!evid[0]) throw new HttpError(400, 'Sube primero una foto de evidencia (categoría "Incidente").');
 
-      await RideService.endRideEarly(conn, ride, 'PACKAGE_LOST_OR_DAMAGED', { skipDriverPayout: true, zeroPrice: true });
+      await RideService.endRideEarly(conn, ride, 'PACKAGE_LOST_OR_DAMAGED', { skipDriverPayout: true, zeroPrice: true, actor: { role: 'driver', id: driverId } });
       await conn.execute(
         `INSERT INTO emergency_events (ride_id, user_id, user_role, emergency_type, lat, lng, comment)
          VALUES (?, ?, 'MOTORIZADO', ?, ?, ?, ?)`,

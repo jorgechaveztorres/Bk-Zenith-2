@@ -11,6 +11,7 @@ import crypto from 'crypto';
 import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { withTransaction, getPool } from '../config/mysql';
 import { HttpError } from './http-error';
+import { recordRideStatus } from './ride-history.service';
 
 export type CancellationRequestStatus = 'PENDING' | 'RESOLVED_CONTINUE' | 'RESOLVED_CANCELLED' | 'RESOLVED_OTHER';
 export type CancellationResolution = 'CONTINUE' | 'CANCEL' | 'OTHER';
@@ -153,9 +154,11 @@ export class CancellationService {
           throw new HttpError(409, 'El pedido ya cambió de estado (probablemente se completó) antes de resolver esta solicitud.');
         }
         await conn.execute(
-          `UPDATE rides SET status = 'CANCELLED', solicitude_status = 'CANCELLED', cancelled_by = ?, cancel_reason = ? WHERE id = ?`,
+          `UPDATE rides SET status = 'CANCELLED', solicitude_status = 'CANCELLED', cancelled_by = ?, cancel_reason = ?,
+             cancelled_at = NOW(3) WHERE id = ?`,
           [adminId, cleanNote ?? 'Cancelado por soporte tras revisión post-recojo', rideId]
         );
+        await recordRideStatus(conn, rideId, String(ride.status), 'CANCELLED', 'admin', adminId, 'SUPPORT_CANCEL');
         if (ride.driver_id) {
           await conn.execute(`UPDATE drivers_online SET status = 'AVAILABLE', current_ride_id = NULL WHERE driver_id = ?`, [ride.driver_id]);
         }
