@@ -2,6 +2,9 @@ import {Component, StrictMode, type ErrorInfo, type ReactNode} from 'react';
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
+import { installErrorReporter, reportError } from './api/errorReporter';
+
+installErrorReporter();
 
 /**
  * Red de seguridad: a veces una extensión del navegador (traductor, gestor de
@@ -34,6 +37,7 @@ class RootErrorBoundary extends Component<RootErrorBoundaryProps, RootErrorBound
 
   componentDidCatch(error: unknown, info: ErrorInfo) {
     console.error('[ZENITH] Error al montar la app, reintentando:', error, info.componentStack);
+    void reportError('crash', error, info.componentStack ?? undefined);
     if (!sessionStorage.getItem(RELOAD_FLAG)) {
       sessionStorage.setItem(RELOAD_FLAG, '1');
       window.location.reload();

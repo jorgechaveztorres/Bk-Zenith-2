@@ -11,6 +11,7 @@ import { TrackingService } from '../services/tracking.service';
 import { TipService } from '../services/tip.service';
 import { DriverRewardsService } from '../services/driver-rewards.service';
 import { HttpError } from '../services/http-error';
+import { ClientErrorService } from '../services/client-error.service';
 
 const router = Router();
 router.use(requireSession);
@@ -30,6 +31,14 @@ const handle = (fn: (req: Request) => Promise<unknown>, okStatus = 200) => async
 };
 
 const VALID_STATUS: DriverReviewStatus[] = ['PENDING', 'UNDER_REVIEW', 'APPROVED', 'REJECTED', 'SUSPENDED'];
+
+// Errores de la app en el celular, agrupados (ver client-error.service.ts).
+router.get('/client-errors', handle(async (req) => ({
+  errors: await ClientErrorService.summary(Number(req.query.days) || 7, Number(req.query.limit) || 50),
+})));
+router.get('/client-errors/:fingerprint', handle(async (req) => ({
+  error: await ClientErrorService.latest(String(req.params.fingerprint)),
+})));
 
 const VALID_VEHICLE: VehicleCategory[] = ['MOTO', 'AUTO'];
 
