@@ -3,7 +3,7 @@
  * Rutas del servidor: server/routes/auth.routes.ts, ride.routes.ts, pricing.routes.ts.
  */
 import { api, apiUpload, saveSession, clearSession, getRefreshToken, updateSessionUser, fetchProtectedImageUrl } from './http';
-import type {
+import type { ApiClientErrorGroup, ApiClientErrorDetail, ApiRideHistoryEntry,
   ApiSession, ApiUser, AppRole, ApiRide, ApiQuote, ApiOffer, DeliveryDetails, Place,
   ApiRestaurant, ApiMenuItem, ApiDriverApplication, ApiUserAccount, ApiChatThread, ApiLiveDriver, DriverReviewStatus,
   ApiDashboardSummary, ApiRideListItem, ApiAppSetting, ApiRestaurantAdmin, ApiWalletDebt, ApiBankMovement, ApiCustodyTipDriver, ApiAuditLog,
@@ -353,6 +353,16 @@ export const AdminApi = {
     const qs = params.toString();
     return (await api<{ rides: ApiRideListItem[] }>('GET', `/admin/rides${qs ? `?${qs}` : ''}`)).rides;
   },
+
+  /** Pasos de un pedido: cada cambio de estado con hora y quién lo hizo. */
+  rideHistory: async (rideId: string) =>
+    (await api<{ history: ApiRideHistoryEntry[] }>('GET', `/admin/rides/${encodeURIComponent(rideId)}/history`)).history,
+
+  /** Errores de la app del celular, agrupados. */
+  clientErrors: async (days = 7) =>
+    (await api<{ errors: ApiClientErrorGroup[] }>('GET', `/admin/client-errors?days=${days}`)).errors,
+  clientError: async (fingerprint: string) =>
+    (await api<{ error: ApiClientErrorDetail | null }>('GET', `/admin/client-errors/${encodeURIComponent(fingerprint)}`)).error,
 
   /** Ajustes de la app (app_settings). */
   settings: async () =>

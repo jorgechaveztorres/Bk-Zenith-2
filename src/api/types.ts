@@ -781,3 +781,40 @@ export interface ApiTaxiChecklist {
   complete: boolean;
   submittedAt: string | null;
 }
+
+/** Panel admin: error de la app agrupado (sin datos personales). */
+export interface ApiClientErrorGroup {
+  fingerprint: string;
+  kind: string;
+  screen: string | null;
+  message: string;
+  total: number;
+  users: number;
+  roles: string[];
+  versions: string[];
+  firstSeen: string;
+  lastSeen: string;
+}
+
+/** Panel admin: el caso más reciente de un error. */
+export interface ApiClientErrorDetail {
+  created_at: string;
+  kind: string;
+  role: string | null;
+  app_version: string | null;
+  platform: string | null;
+  screen: string | null;
+  message: string;
+  stack: string | null;
+}
+
+/** Panel admin: un cambio de estado del viaje. */
+export interface ApiRideHistoryEntry {
+  at: string;
+  fromStatus: string | null;
+  toStatus: string;
+  actor: 'passenger' | 'driver' | 'admin' | 'system';
+  actorId: string | null;
+  reason: string | null;
+  secondsSincePrevious: number | null;
+}

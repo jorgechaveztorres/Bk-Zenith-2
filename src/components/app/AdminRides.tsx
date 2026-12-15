@@ -7,6 +7,7 @@ import { AdminApi } from '../../api/endpoints';
 import { errorMessage } from '../../api/http';
 import type { ApiRideListItem } from '../../api/types';
 import { Card, ErrorText, soles } from './ui';
+import RideHistoryTimeline from './RideHistoryTimeline';
 
 const STATUSES = ['', 'REQUESTED', 'SEARCHING_DRIVER', 'DRIVER_ASSIGNED', 'DRIVER_ARRIVING', 'WAITING_FOR_OTP', 'IN_PROGRESS', 'ENDED_EARLY', 'COMPLETED', 'CANCELLED', 'EXPIRED'];
 
@@ -17,6 +18,7 @@ export default function AdminRides() {
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
   const [error, setError] = useState('');
+  const [openHistory, setOpenHistory] = useState<string | null>(null);
 
   const load = useCallback(async (s: string, q: string) => {
     setLoading(true);
@@ -80,6 +82,15 @@ export default function AdminRides() {
                   <p className="text-xs font-bold text-primary">{soles(r.protectedPrice)}</p>
                   <p className="text-[9px] text-muted-light">{new Date(r.createdAt).toLocaleString('es-PE')}</p>
                 </div>
+                <button
+                  type="button"
+                  className="self-start text-[11px] underline text-primary"
+                  aria-expanded={openHistory === r.id}
+                  onClick={() => setOpenHistory(openHistory === r.id ? null : r.id)}
+                >
+                  {openHistory === r.id ? 'Ocultar pasos' : 'Ver pasos del pedido'}
+                </button>
+                {openHistory === r.id && <RideHistoryTimeline rideId={r.id} />}
               </Card>
             </div>
           ))}
