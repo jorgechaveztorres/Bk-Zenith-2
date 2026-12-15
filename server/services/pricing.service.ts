@@ -69,6 +69,11 @@ export interface ServerQuoteResult {
   status: DPEStatus;
   /** Taxi cuyo destino queda fuera de la ciudad del recojo (tarifa fuera de la ciudad). No va en el sello. */
   outOfCity?: boolean;
+  /**
+   * Solo TAXI: multiplicador que habría aplicado la demanda (1.00x a 1.30x). Con el dinámico del taxi apagado
+   * (taxi_dynamic_enabled = 0) NO se cobra: solo se anota en rides.shadow_multiplier para juntar datos. No va en el sello.
+   */
+  shadowMultiplier?: number;
 }
 
 export interface PriceBreakdown {
@@ -156,18 +161,20 @@ export function calculateNormalFare(distanceKm: number): number {
 /**
  * Tarifa TAXI (autos convencionales): banderazo + soles/km + soles/min, con piso y techo.
  * Totalmente separada de calculateNormalFare() (moto): NO se toca esa tabla.
- * Parámetros ajustables desde app_settings sin recompilar (ver migración 018_taxi_module.sql):
+ * Parámetros ajustables desde app_settings sin recompilar (ver migraciones 018_taxi_module.sql y 034_taxi_modelo_b.sql):
  * taxi_fare_base, taxi_price_km, taxi_price_min, taxi_min, taxi_max.
+ * Lanzamiento (Modelo B, decisión del dueño del 14-12-2026): solo S/ 2.00 por km, sin banderazo ni cobro por
+ * minuto, y S/ 5.00 como mínimo de la carrera (piso, no se suma). Ej.: 8.14 km = S/ 16.28; 2 km = S/ 5.00.
  *
  * Viaje que sale de la ciudad (outOfCity = true): usa sus propios ajustes si existen y, si no, los de la ciudad:
  * taxi_out_fare_base, taxi_out_price_km, taxi_out_price_min. El techo taxi_max (pensado para la ciudad) NO se aplica;
  * su techo es taxi_out_max, y 0 o sin valor = sin techo. Los valores los fija el dueño (ver CORRECCIONES.md).
  */
 export async function calculateTaxiFare(distanceKm: number, durationMin: number, outOfCity: boolean = false): Promise<number> {
-  const base = await getNumberSetting('taxi_fare_base', 4.00);
-  const perKm = await getNumberSetting('taxi_price_km', 1.30);
-  const perMin = await getNumberSetting('taxi_price_min', 0.20);
-  const min = await getNumberSetting('taxi_min', 6.00);
+  const base = await getNumberSetting('taxi_fare_base', 0.00);
+  const perKm = await getNumberSetting('taxi_price_km', 2.00);
+  const perMin = await getNumberSetting('taxi_price_min', 0.00);
+  const min = await getNumberSetting('taxi_min', 5.00);
   const max = await getNumberSetting('taxi_max', 120.00);
 
   const d = Math.max(0, distanceKm);
@@ -183,6 +190,19 @@ export async function calculateTaxiFare(distanceKm: number, durationMin: number,
   }
   const raw = base + d * perKm + m * perMin;
   return Number(Math.min(max, Math.max(min, raw)).toFixed(2));
+}
+
+/** ¿Se cobra el multiplicador dinámico en el TAXI? app_settings taxi_dynamic_enabled (1 = sí). Sin valor = apagado. */
+export async function isTaxiDynamicEnabled(): Promise<boolean> {
+  return (await getNumberSetting('taxi_dynamic_enabled', 0)) === 1;
+}
+
+/** Valor sombra válido para guardar: solo los escalones de getMultiplierFromPressure(); cualquier otro = null. */
+export function validShadowMultiplier(value: unknown): number | null {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  const steps = [1.00, 1.05, 1.10, 1.15, 1.20, 1.25, 1.30];
+  return steps.find((x) => Math.abs(x - n) < 0.001) ?? null;
 }
 
 /**
@@ -438,9 +458,15 @@ export async function calculateServerQuote(params: ServerQuoteParams): Promise<S
   const pendingOrders = params.pendingOrders !== undefined ? params.pendingOrders : 1;
   const availableDrivers = params.availableDrivers !== undefined ? params.availableDrivers : 1;
   const dynamicEval = calculateDynamicMultiplier(pendingOrders, availableDrivers);
+  // TAXI: el dinámico se cobra solo si taxi_dynamic_enabled = 1 (lanzamiento: apagado, decisión del dueño 15-12-2026).
+  // Apagado, el taxi cobra x1.00 y el multiplicador calculado queda como valor "sombra" para análisis.
+  // DELIVERY/FOOD no cambian: siguen cobrando su multiplicador como siempre.
+  const taxiDynamicOn = serviceType === 'TAXI' ? await isTaxiDynamicEnabled() : true;
+  const multiplier = taxiDynamicOn ? dynamicEval.multiplier : 1.00;
+  const shadowMultiplier = serviceType === 'TAXI' ? dynamicEval.multiplier : undefined;
 
   // 5. Precio final redondeado a 2 decimales
-  const rawTotal = normalFare * dynamicEval.multiplier;
+  const rawTotal = normalFare * multiplier;
   const totalFare = Number(rawTotal.toFixed(2));
 
   // 6. Identificador y expiración (10 minutos)
@@ -454,7 +480,7 @@ export async function calculateServerQuote(params: ServerQuoteParams): Promise<S
     serviceType,
     totalFare,
     normalFare,
-    multiplier: dynamicEval.multiplier,
+    multiplier,
     distance,
     origin: {
       address: params.originAddress,
@@ -486,7 +512,7 @@ export async function calculateServerQuote(params: ServerQuoteParams): Promise<S
     duration,
     normalFare,
     pressure: dynamicEval.pressure,
-    multiplier: dynamicEval.multiplier,
+    multiplier,
     totalFare,
     currency: 'PEN',
     pricingVersion,
@@ -495,7 +521,8 @@ export async function calculateServerQuote(params: ServerQuoteParams): Promise<S
     pricingSeal,
     marketZone,
     status: dynamicEval.status,
-    outOfCity
+    outOfCity,
+    shadowMultiplier
   };
 }
 
