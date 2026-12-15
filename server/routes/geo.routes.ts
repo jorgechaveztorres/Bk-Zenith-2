@@ -37,9 +37,9 @@ router.get('/search', handle(async (req) => ({
 /** GET /api/geo/reverse?lat=-8.11&lng=-79.02 */
 router.get('/reverse', handle(async (req) => ({ place: withPrecisionToken(await reverseGeocode(req.query.lat, req.query.lng)) })));
 
-/** GET /api/geo/autocomplete?q=av españa 123&sessionToken=... (Google Places, sin costo dentro de la sesión) */
+/** GET /api/geo/autocomplete?q=av españa 123&sessionToken=...&free=1 (free=1: el celular muestra el mapa gratis) */
 router.get('/autocomplete', handle(async (req) => ({
-  suggestions: await autocompleteAddress(req.query.q, req.query.sessionToken),
+  suggestions: await autocompleteAddress(req.query.q, req.query.sessionToken, req.query.free),
 })));
 
 /** GET /api/geo/details?placeId=...&sessionToken=... (cierra la sesión de Autocomplete; esta sí tiene costo) */

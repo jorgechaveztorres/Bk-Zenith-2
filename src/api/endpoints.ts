@@ -678,9 +678,10 @@ export const GeoApi = {
   reverse: async (lat: number, lng: number) =>
     (await api<{ place: Place }>('GET', `/geo/reverse?lat=${lat}&lng=${lng}`)).place,
   /** Autocompletado Google Places (sin costo dentro de la sesión de sessionToken). */
-  autocomplete: async (q: string, sessionToken: string) =>
+  /** freeMap: la app muestra el mapa gratis, así que el servidor no debe usar Google (regla de Google). */
+  autocomplete: async (q: string, sessionToken: string, freeMap = false) =>
     (await api<{ suggestions: PlaceSuggestion[] }>(
-      'GET', `/geo/autocomplete?q=${encodeURIComponent(q)}&sessionToken=${encodeURIComponent(sessionToken)}`,
+      'GET', `/geo/autocomplete?q=${encodeURIComponent(q)}&sessionToken=${encodeURIComponent(sessionToken)}${freeMap ? '&free=1' : ''}`,
     )).suggestions,
   /** Resuelve coordenadas al elegir una sugerencia; cierra la sesión de Autocomplete (esta sí tiene costo). */
   details: async (placeId: string, sessionToken: string) =>

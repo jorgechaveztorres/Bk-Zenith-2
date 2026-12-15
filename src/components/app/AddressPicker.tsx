@@ -6,6 +6,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Search, LocateFixed, Loader2 } from 'lucide-react';
 import { GeoApi } from '../../api/endpoints';
+import { isFreeMapActive } from '../../services/mapMode';
 import { errorMessage } from '../../api/http';
 import { currentFix } from '../../api/gps';
 import type { Place, PlaceSuggestion } from '../../api/types';
@@ -67,7 +68,7 @@ export default function AddressPicker({ label, value, onChange, allowGps, onUseM
     debounceRef.current = setTimeout(() => {
       void run(async () => {
         const q = /trujillo|la libertad|huanchaco|moche|esperanza|porvenir|victor larco/i.test(value) ? value : `${value}, Trujillo`;
-        const r = await GeoApi.autocomplete(q, sessionTokenRef.current);
+        const r = await GeoApi.autocomplete(q, sessionTokenRef.current, isFreeMapActive());
         setSuggestions(r);
         setSearched(true);
         if (r.length === 0) setError('No encontramos esa dirección. Prueba con otra o toca el mapa.');

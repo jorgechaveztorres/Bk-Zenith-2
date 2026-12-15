@@ -24,6 +24,7 @@ import {
 } from '@vis.gl/react-google-maps';
 import type { GeoPoint } from '../../api/types';
 import { GeoApi } from '../../api/endpoints';
+import { setFreeMapActive } from '../../services/mapMode';
 
 export const TRUJILLO: GeoPoint = { lat: -8.1116, lng: -79.0287 };
 
@@ -284,6 +285,12 @@ function useMapMode(): [MapMode, () => void] {
       if (w.gm_authFailure === fail) delete w.gm_authFailure;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode.kind]);
+
+  // El buscador de direcciones lee esto: con el mapa gratis, solo usa el buscador gratis.
+  useEffect(() => {
+    if (mode.kind === 'google') setFreeMapActive(false);
+    else if (mode.kind === 'free') setFreeMapActive(true);
   }, [mode.kind]);
 
   return [mode, fail];

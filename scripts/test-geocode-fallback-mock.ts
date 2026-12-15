@@ -6,7 +6,7 @@
 process.env.GOOGLE_MAPS_PLATFORM_KEY = 'fake-google-key';
 process.env.MAPBOX_TOKEN = 'fake-mapbox-token';
 
-const { setMapboxUsageGate } = await import('../server/services/mapbox-usage.service');
+const { setMapboxUsageGate, setUsageCapPeek } = await import('../server/services/mapbox-usage.service');
 const geo = await import('../server/services/geocode.service');
 
 let pass = 0;
@@ -17,6 +17,8 @@ const check = (name: string, ok: boolean) => {
 
 const gate: string[] = [];
 setMapboxUsageGate(async (provider) => { gate.push(provider); });
+// Sin base de datos: ningún tope diario está lleno.
+setUsageCapPeek(async () => false);
 
 let googleCalls = 0;
 let googleMode: 'forbidden' | 'ok' = 'forbidden';
@@ -67,5 +69,6 @@ const s2 = await geo.autocompleteAddress('ovalo mochica', 'tok-3');
 check('sugerencia de Google', s2[0]?.placeId === 'G1');
 
 setMapboxUsageGate(null);
+setUsageCapPeek(null);
 console.log(`\nResultado: ${pass} OK, ${fail} fallas`);
 process.exit(fail ? 1 : 0);

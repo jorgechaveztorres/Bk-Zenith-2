@@ -55,3 +55,26 @@ export const setMapboxUsageGate = (fn: Gate | null): void => {
 
 export const reserveMapboxCall: Gate = (provider, capSettingKey, defaultCap) =>
   gate(provider, capSettingKey, defaultCap);
+
+// ---------------------------------------------------------------- Consulta sin gastar cupo
+type Peek = (provider: string, capSettingKey: string, defaultCap: number) => Promise<boolean>;
+
+/** true si el servicio ya usó todo su cupo de hoy. No suma nada al contador. */
+const realPeek: Peek = async (provider, capSettingKey, defaultCap) => {
+  const cap = await getNumberSetting(capSettingKey, defaultCap);
+  const [rows] = await getPool().query<RowDataPacket[]>(
+    'SELECT call_count FROM api_usage_counters WHERE provider = ? AND usage_day = CURDATE()',
+    [provider],
+  );
+  return Number(rows[0]?.call_count || 0) >= cap;
+};
+
+let peek: Peek = realPeek;
+
+/** Solo para pruebas sin base de datos: reemplaza o restaura la consulta real. */
+export const setUsageCapPeek = (fn: Peek | null): void => {
+  peek = fn ?? realPeek;
+};
+
+export const isDailyCapReached: Peek = (provider, capSettingKey, defaultCap) =>
+  peek(provider, capSettingKey, defaultCap);

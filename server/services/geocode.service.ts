@@ -9,7 +9,7 @@
  * Guarda en memoria las respuestas repetidas (24 h) para ahorrar consultas pagadas.
  */
 import { HttpError } from './http-error';
-import { reserveMapboxCall } from './mapbox-usage.service';
+import { reserveMapboxCall, isDailyCapReached } from './mapbox-usage.service';
 import {
   AddressPrecision, signPrecision, verifyPrecision,
   precisionFromGoogle, precisionFromMapbox, precisionFromNominatim,
@@ -30,8 +30,10 @@ export interface GeoSuggestion {
 }
 
 // ---------------------------------------------------------------- Google Places (buscador de direcciones)
-// Autocomplete (New) + Place Details (New), con sessionToken para que Google cobre
-// la sesión completa como una sola consulta de Place Details (lo demás es gratis).
+// Autocomplete (New) + Place Details (New), con sessionToken. Precio vigente (dic 2026):
+// las primeras 12 búsquedas de cada sesión se cobran (Autocomplete Requests, 10.000 gratis
+// al mes), la 13 en adelante no, y el detalle al elegir se cobra como Place Details Essentials
+// (10.000 gratis al mes). Por eso las DOS llamadas tienen tope diario.
 const PLACES_BASE = process.env.GOOGLE_PLACES_URL || 'https://places.googleapis.com/v1';
 const GOOGLE_PLACES_KEY = process.env.GOOGLE_MAPS_PLATFORM_KEY || process.env.GOOGLE_MAPS_API_KEY || '';
 /** Centro de Trujillo + 25 km de radio: mismo criterio que TRUJILLO_PROXIMITY/TRUJILLO_BBOX de Mapbox. */
@@ -44,6 +46,14 @@ const FALLBACK_PREFIX = 'fb:';
 /** Tras un fallo de Google, no se le vuelve a llamar durante este tiempo (evita esperar en cada letra). */
 const GOOGLE_COOLDOWN_MS = 5 * 60 * 1000;
 let googleDownUntil = 0;
+
+/** Topes diarios (se pueden cambiar con una fila en app_settings). 320/día ≈ 9.900 al mes: dentro de lo gratis. */
+const DETAILS_PROVIDER = 'google_places_details';
+const DETAILS_CAP_KEY = 'google_places_details_daily_cap';
+const DETAILS_DEFAULT_CAP = 300;
+const AUTOCOMPLETE_PROVIDER = 'google_places_autocomplete';
+const AUTOCOMPLETE_CAP_KEY = 'google_places_autocomplete_daily_cap';
+const AUTOCOMPLETE_DEFAULT_CAP = 320;
 
 // La precisión viaja sellada dentro del placeId: el cliente no puede subirla de APPROX a EXACT.
 const encodeFallback = (r: GeoResult): string =>
@@ -81,12 +91,29 @@ export const resetGooglePlacesCooldown = (): void => {
   googleDownUntil = 0;
 };
 
-export const autocompleteAddress = async (rawQuery: unknown, rawSessionToken: unknown): Promise<GeoSuggestion[]> => {
+/**
+ * Plan B: se usa el buscador gratis (Mapbox/OpenStreetMap) en vez de Google cuando:
+ *  - el celular está mostrando el mapa gratis (regla de Google: sus resultados solo
+ *    pueden verse sobre un mapa de Google),
+ *  - no hay llave de Google o Google falló hace menos de 5 min,
+ *  - ya se llegó al tope diario de detalles (si no, la sugerencia fallaría al elegirla),
+ *  - ya se llegó al tope diario de búsquedas en Google.
+ */
+export const autocompleteAddress = async (rawQuery: unknown, rawSessionToken: unknown, rawFreeMap?: unknown): Promise<GeoSuggestion[]> => {
   const query = typeof rawQuery === 'string' ? rawQuery.trim().replace(/\s+/g, ' ').slice(0, 120) : '';
   const sessionToken = typeof rawSessionToken === 'string' ? rawSessionToken.slice(0, 100) : '';
   if (query.length < 3) throw new HttpError(400, 'Escribe al menos 3 letras.');
   if (!sessionToken) throw new HttpError(400, 'Falta el token de sesión.');
-  if (!GOOGLE_PLACES_KEY || Date.now() < googleDownUntil) return fallbackSuggestions(query);
+  const freeMap = rawFreeMap === '1' || rawFreeMap === 'true' || rawFreeMap === true;
+  if (freeMap || !GOOGLE_PLACES_KEY || Date.now() < googleDownUntil) return fallbackSuggestions(query);
+
+  const detailsFull = await isDailyCapReached(DETAILS_PROVIDER, DETAILS_CAP_KEY, DETAILS_DEFAULT_CAP).catch(() => true);
+  if (detailsFull) return fallbackSuggestions(query);
+  try {
+    await reserveMapboxCall(AUTOCOMPLETE_PROVIDER, AUTOCOMPLETE_CAP_KEY, AUTOCOMPLETE_DEFAULT_CAP);
+  } catch {
+    return fallbackSuggestions(query);
+  }
 
   const google = await googleAutocomplete(query, sessionToken).catch((err: unknown) => {
     markGoogleDown(err instanceof Error ? err.message : 'error');
@@ -133,8 +160,8 @@ export const getPlaceDetails = async (rawPlaceId: unknown, rawSessionToken: unkn
   if (!sessionToken) throw new HttpError(400, 'Falta el token de sesión.');
   if (!GOOGLE_PLACES_KEY) throw new HttpError(502, 'El buscador de direcciones no está configurado. Intenta más tarde.');
 
-  // Freno de gasto: esta es la única llamada de la sesión que Google cobra (fuera de la capa gratuita).
-  await reserveMapboxCall('google_places_details', 'google_places_details_daily_cap', 300);
+  // Freno de gasto del detalle (Place Details Essentials).
+  await reserveMapboxCall(DETAILS_PROVIDER, DETAILS_CAP_KEY, DETAILS_DEFAULT_CAP);
 
   let res: Response;
   try {
