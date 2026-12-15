@@ -11,7 +11,7 @@ import { assertCanOrder } from './identity.service';
 import { recordCancellation, applyClientCancelPolicy, applyDriverCancelPolicy } from './cancellation-policy.service';
 import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { getPool, withTransaction } from '../config/mysql';
-import { verifyQuoteSignature, ServerQuoteResult, getGeodesicDistance } from './pricing.service';
+import { verifyQuoteSignature, ServerQuoteResult, getGeodesicDistance, validShadowMultiplier } from './pricing.service';
 import { resolveCityFromCoordinates, coverageProblem } from './geo.service';
 import { DispatchService } from './dispatch.service';
 import { getNumberSetting } from './settings.service';
@@ -349,18 +349,19 @@ export class RideService {
         `INSERT INTO rides (
            id, passenger_id, passenger_name, passenger_phone, status, order_type, restaurant_id, city,
            origin_address, origin_lat, origin_lng, destination_address, destination_lat, destination_lng,
-           distance_km, duration_min, protected_price, normal_fare, multiplier, payment_method,
+           distance_km, duration_min, protected_price, normal_fare, multiplier, shadow_multiplier, payment_method,
            pricing_seal, pricing_version, quote_id, solicitude_status, package_info,
            otp_code, otp_hash, otp_expires_at, search_expires_at, delivery_otp_code, delivery_otp_hash,
            is_entrepreneur_delivery, entrepreneur_qr_path, entrepreneur_qr_provider, entrepreneur_payment_status)
-         VALUES (?, ?, ?, ?, 'SEARCHING_DRIVER', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'REQUESTED', ?,
+         VALUES (?, ?, ?, ?, 'SEARCHING_DRIVER', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'REQUESTED', ?,
                  ?, ?, NOW(3) + INTERVAL ? MINUTE, NOW(3) + INTERVAL ? SECOND, ?, ?,
                  ?, ?, ?, ?)`,
         [
           rideId, input.passengerId, user.full_name, user.phone, orderType, input.restaurantId ?? null, city,
           quote.origin.address.slice(0, 255), quote.origin.lat, quote.origin.lng,
           quote.destination.address.slice(0, 255), quote.destination.lat, quote.destination.lng,
-          quote.distance, quote.duration ?? null, quote.totalFare, quote.normalFare, quote.multiplier, paymentMethod,
+          quote.distance, quote.duration ?? null, quote.totalFare, quote.normalFare, quote.multiplier,
+          orderType === 'TAXI' ? validShadowMultiplier(quote.shadowMultiplier) : null, paymentMethod,
           quote.pricingSeal, quote.pricingVersion, quote.quoteId, packageInfo ? JSON.stringify(packageInfo) : null,
           otpCode, hashOtp(rideId, otpCode), otpMinutes, searchSeconds,
           deliveryOtpCode, hashDeliveryOtp(rideId, deliveryOtpCode),

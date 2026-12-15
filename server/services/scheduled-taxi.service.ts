@@ -16,7 +16,7 @@
 import type { RowDataPacket } from 'mysql2/promise';
 import { getPool } from '../config/mysql';
 import { HttpError } from './http-error';
-import { calculateServerQuote, calculateTaxiFare, taxiDistanceProblem } from './pricing.service';
+import { calculateServerQuote, calculateTaxiFare, taxiDistanceProblem, isTaxiDynamicEnabled } from './pricing.service';
 import { getRouteProvider } from './routes.service';
 import { coverageProblem, taxiLeavesCity } from './geo.service';
 import { RideService } from './ride.service';
@@ -104,7 +104,9 @@ export class ScheduledTaxiService {
       if (tooFar) throw new HttpError(400, tooFar);
     }
     const baseFare = await calculateTaxiFare(route.distanceKm, route.durationMinutes, leaves);
-    const maxPrice = Number((baseFare * MAX_SURGE_MULTIPLIER).toFixed(2));
+    // Con el dinámico del taxi apagado (taxi_dynamic_enabled = 0) el precio no sube: el máximo es la tarifa base.
+    const surgeCap = (await isTaxiDynamicEnabled()) ? MAX_SURGE_MULTIPLIER : 1.00;
+    const maxPrice = Number((baseFare * surgeCap).toFixed(2));
 
     const id = `sched_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
     await pool.execute(
