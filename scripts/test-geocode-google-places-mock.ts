@@ -84,7 +84,8 @@ async function main() {
   const place = await getPlaceDetails('ABC123', 'session-abc');
   check('usa el endpoint places/{placeId} (New)', lastUrl.includes('/places/ABC123'));
   check('URL incluye sessionToken', lastUrl.includes('sessionToken=session-abc'));
-  check('header X-Goog-FieldMask exacto (solo formattedAddress,location)', lastOptions.headers['X-Goog-FieldMask'] === 'formattedAddress,location');
+  // addressComponents y types están en el mismo nivel de cobro (Place Details Essentials) que formattedAddress/location.
+  check('header X-Goog-FieldMask exacto (solo campos Essentials)', lastOptions.headers['X-Goog-FieldMask'] === 'formattedAddress,location,addressComponents,types');
   check('address correcto', place.address === 'Av. España 123, Centro, Trujillo, La Libertad, Perú');
   check('lat/lng correctos (location.latitude/longitude)', place.lat === -8.1125 && place.lng === -79.0301);
   check('SÍ llamó al freno de gasto', gateCalls.length === 1);

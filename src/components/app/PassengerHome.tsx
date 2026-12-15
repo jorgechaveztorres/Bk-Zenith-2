@@ -9,6 +9,7 @@ import { errorMessage } from '../../api/http';
 import { useRealtime, useRealtimeConnected, usePolling } from '../../api/hooks';
 import { ACTIVE_RIDE_STATUSES, ApiQuote, ApiRide, ApiUser, GeoPoint, Place } from '../../api/types';
 import AddressPicker from './AddressPicker';
+import { referenceProblem, pointPayload } from '../../utils/addressDetail';
 import ZenithMap from './ZenithMap';
 import FoodOrder from './FoodOrder';
 import TaxiOrder from './TaxiOrder';
@@ -117,17 +118,19 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
 
   usePolling(() => (ride ? refresh(ride.id) : undefined), !!ride, 4000, 20000);
 
-  // Cualquier cambio en el formulario invalida el precio.
-  useEffect(() => setQuote(null), [origin, destination]);
+  // Cambiar un punto invalida el precio (escribir Mz/Lt o la referencia no).
+  useEffect(() => setQuote(null), [origin?.lat, origin?.lng, origin?.address, destination?.lat, destination?.lng, destination?.address]);
   useEffect(() => setProximityMsg(''), [ride?.status]);
 
   // ------------------------------------------------------------ Acciones
   const pickOnMap = (p: GeoPoint) => act(async () => {
     const place = await GeoApi.reverse(p.lat, p.lng);
+    // Ajustar el pin no borra el Mz/Lt ni la referencia ya escritos.
+    const keep = (prev: Place | null): Place => ({ ...place, detail: prev?.detail, reference: prev?.reference });
     if (tapTarget === 'origin') {
-      setOrigin(place);
+      setOrigin(keep(origin));
       if (!destination) setTapTarget('destination');
-    } else setDestination(place);
+    } else setDestination(keep(destination));
   });
 
   const getQuote = () => act(async () => {
@@ -142,12 +145,14 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
       throw new Error('El precio venció. Vuelve a calcularlo.');
     }
     if (receptorPhone && !/^9\d{8}$/.test(receptorPhone)) throw new Error('El celular de quien recibe debe tener 9 dígitos.');
+    const refProblem = referenceProblem(origin, true, 'recojo') || referenceProblem(destination, true, 'punto de entrega');
+    if (refProblem) throw new Error(refProblem);
     const r = await RidesApi.request(quote, payment, {
       description: description.trim() || undefined,
       receptorName: receptorName.trim() || undefined,
       receptorPhone: receptorPhone || undefined,
       notes: notes.trim() || undefined,
-    }, undefined, isEntrepreneur);
+    }, undefined, isEntrepreneur, { origin: pointPayload(origin), destination: pointPayload(destination) });
     setRide(r);
     setQuote(null);
   });
@@ -379,8 +384,8 @@ export default function PassengerHome({ user }: { user: ApiUser }) {
       </div>
 
       <Card>
-        <AddressPicker label="Recojo" value={origin} onChange={setOrigin} allowGps onUseMap={() => setTapTarget('origin')} />
-        <AddressPicker label="Entrega" value={destination} onChange={setDestination} onUseMap={() => setTapTarget('destination')} />
+        <AddressPicker label="Recojo" value={origin} onChange={setOrigin} allowGps onUseMap={() => setTapTarget('origin')} withDetails requireReference />
+        <AddressPicker label="Entrega" value={destination} onChange={setDestination} onUseMap={() => setTapTarget('destination')} withDetails requireReference />
 
         <div className="space-y-2">
           <p className="text-[10px] uppercase text-muted-light tracking-widest">Datos del envío (opcional)</p>

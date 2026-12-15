@@ -106,6 +106,7 @@ router.post('/request', requireAppRole(['passenger', 'driver']), handle(async (r
     paymentMethod: req.body?.paymentMethod,
     idempotencyKey: req.body?.idempotencyKey,
     orderType: 'TAXI',
+    addressDetails: req.body?.addressDetails,
   });
   return { ride: r.ride, otpCode: r.otpCode, idempotent: r.idempotent };
 }, 201));

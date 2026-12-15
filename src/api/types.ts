@@ -100,8 +100,37 @@ export interface ApiRoutePreview {
   source: 'google' | 'mapbox';
 }
 
+/** Qué tan seguro es el punto. EXACT: número o lugar con nombre; APPROX: solo calle o zona; MANUAL: tocó el mapa o GPS. */
+export type AddressPrecision = 'EXACT' | 'APPROX' | 'MANUAL';
+
 export interface Place extends GeoPoint {
   address: string;
+  /** Lo decide el servidor; viene sellado en precisionToken. */
+  precision?: AddressPrecision;
+  precisionToken?: string;
+  /** Mz/Lt/piso que escribe el cliente (el buscador no lo guarda). */
+  detail?: string;
+  /** Referencia visual: "rejas marrones, frente a bodega azul". */
+  reference?: string;
+}
+
+/** Lo que se manda al pedir, por cada punto. */
+export interface PointDetailPayload {
+  detail?: string;
+  reference?: string;
+  precisionToken?: string;
+}
+
+export interface AddressDetailsPayload {
+  origin?: PointDetailPayload;
+  destination?: PointDetailPayload;
+}
+
+/** Punto de un pedido ya creado: el motorizado ve el detalle y la referencia mientras está activo. */
+export interface RidePlace extends Place {
+  detail?: string | null;
+  reference?: string | null;
+  precision?: AddressPrecision | null;
 }
 
 /** Sugerencia de autocompletado (sin coordenadas; se resuelven al elegirla con GeoApi.details). */
@@ -402,8 +431,8 @@ export interface ApiRide {
   driverPlate: string | null;
   /** Aviso tras cancelar: alerta o bloqueo por cancelaciones. */
   cancelWarning?: string | null;
-  origin: Place;
-  destination: Place;
+  origin: RidePlace;
+  destination: RidePlace;
   driverLocation: GeoPoint | null;
   price: number;
   distanceKm: number | null;

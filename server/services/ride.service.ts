@@ -18,6 +18,7 @@ import { DispatchService } from './dispatch.service';
 import { getNumberSetting } from './settings.service';
 import { WalletService } from './wallet.service';
 import { DriverRewardsService } from './driver-rewards.service';
+import { resolvePointDetail, PointDetailInput, AddressPrecision } from './address-precision.service';
 import { HttpError } from './http-error';
 import { notify, PendingNotice } from '../realtime/bus';
 
@@ -117,6 +118,20 @@ export interface RequestRideInput {
   restaurantId?: string;
   food?: FoodOrderDetails;
   isEntrepreneurDelivery?: boolean;
+  /** Mz/Lt, referencia y sello de precisión de cada punto (apps desde la fase 1 del buscador). */
+  addressDetails?: { origin?: PointDetailInput; destination?: PointDetailInput };
+}
+
+/** Lo que el motorizado necesita para encontrar la puerta, además del pin. */
+export interface RidePoint {
+  address: string;
+  lat: number;
+  lng: number;
+  /** Mz/Lt/piso que escribió el cliente. */
+  detail?: string | null;
+  /** Referencia visual. Solo mientras el pedido está activo. */
+  reference?: string | null;
+  precision?: AddressPrecision | null;
 }
 
 export interface RideView {
@@ -131,8 +146,8 @@ export interface RideView {
   driverPlate: string | null;
   /** Aviso tras cancelar (alerta o bloqueo por cancelaciones). Solo en la respuesta de cancelar. */
   cancelWarning?: string | null;
-  origin: { address: string; lat: number; lng: number };
-  destination: { address: string; lat: number; lng: number };
+  origin: RidePoint;
+  destination: RidePoint;
   driverLocation: { lat: number; lng: number } | null;
   price: number;
   distanceKm: number | null;
@@ -175,9 +190,28 @@ const parseJson = <T>(v: unknown): T | null => {
   return v as T;
 };
 
+const PRECISION_VALUES: AddressPrecision[] = ['EXACT', 'APPROX', 'MANUAL'];
+
+/**
+ * Punto del pedido con su detalle. La referencia describe la casa del cliente: se deja de
+ * mostrar en cuanto el pedido termina (historial), y nunca va en la oferta previa a aceptar.
+ */
+const toRidePoint = (r: RowDataPacket, prefix: 'origin' | 'destination', terminal: boolean): RidePoint => {
+  const precision = PRECISION_VALUES.find((p) => p === r[`${prefix}_precision`]) ?? null;
+  return {
+    address: String(r[`${prefix}_address`]),
+    lat: toNum(r[`${prefix}_lat`]),
+    lng: toNum(r[`${prefix}_lng`]),
+    detail: r[`${prefix}_detail`] ?? null,
+    reference: terminal ? null : (r[`${prefix}_reference`] ?? null),
+    precision,
+  };
+};
+
 export const toRideView = (r: RowDataPacket): RideView => {
   const orderType = (r.order_type === 'FOOD' ? 'FOOD' : r.order_type === 'TAXI' ? 'TAXI' : 'DELIVERY') as OrderType;
   const isFood = orderType === 'FOOD';
+  const terminal = TERMINAL_STATUSES.includes(r.status as RideStatus);
   return {
     id: String(r.id),
     status: r.status as RideStatus,
@@ -187,8 +221,8 @@ export const toRideView = (r: RowDataPacket): RideView => {
     driverName: r.driver_name ?? null,
     driverPhone: null,
     driverPlate: r.driver_plate ?? null,
-    origin: { address: String(r.origin_address), lat: toNum(r.origin_lat), lng: toNum(r.origin_lng) },
-    destination: { address: String(r.destination_address), lat: toNum(r.destination_lat), lng: toNum(r.destination_lng) },
+    origin: toRidePoint(r, 'origin', terminal),
+    destination: toRidePoint(r, 'destination', terminal),
     driverLocation: r.driver_lat !== null && r.driver_lat !== undefined ? { lat: toNum(r.driver_lat), lng: toNum(r.driver_lng) } : null,
     price: toNum(r.protected_price),
     distanceKm: r.distance_km !== null ? toNum(r.distance_km) : null,
@@ -281,6 +315,17 @@ export class RideService {
 
     const wantsEntrepreneur = orderType === 'DELIVERY' && !!input.isEntrepreneurDelivery;
 
+    // Referencia obligatoria si el punto es dudoso: delivery (recojo y entrega) y comida (entrega).
+    // El recojo de comida es el restaurante (punto fijo) y el taxi la guarda solo si el cliente la escribe.
+    const originPoint = resolvePointDetail(input.addressDetails?.origin, quote.origin.lat, quote.origin.lng, {
+      requireReferenceIfUnsure: orderType === 'DELIVERY',
+      pointLabel: 'recojo',
+    });
+    const destinationPoint = resolvePointDetail(input.addressDetails?.destination, quote.destination.lat, quote.destination.lng, {
+      requireReferenceIfUnsure: orderType === 'DELIVERY' || orderType === 'FOOD',
+      pointLabel: orderType === 'TAXI' ? 'destino' : 'punto de entrega',
+    });
+
     const searchSeconds = await getNumberSetting('search_timeout_seconds', 300);
     const otpMinutes = await getNumberSetting('pickup_otp_minutes', 60);
 
@@ -349,18 +394,21 @@ export class RideService {
       await conn.execute(
         `INSERT INTO rides (
            id, passenger_id, passenger_name, passenger_phone, status, order_type, restaurant_id, city,
-           origin_address, origin_lat, origin_lng, destination_address, destination_lat, destination_lng,
+           origin_address, origin_lat, origin_lng, origin_detail, origin_reference, origin_precision,
+           destination_address, destination_lat, destination_lng, destination_detail, destination_reference, destination_precision,
            distance_km, duration_min, protected_price, normal_fare, multiplier, shadow_multiplier, payment_method,
            pricing_seal, pricing_version, quote_id, solicitude_status, package_info,
            otp_code, otp_hash, otp_expires_at, search_expires_at, delivery_otp_code, delivery_otp_hash,
            is_entrepreneur_delivery, entrepreneur_qr_path, entrepreneur_qr_provider, entrepreneur_payment_status)
-         VALUES (?, ?, ?, ?, 'SEARCHING_DRIVER', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'REQUESTED', ?,
+         VALUES (?, ?, ?, ?, 'SEARCHING_DRIVER', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'REQUESTED', ?,
                  ?, ?, NOW(3) + INTERVAL ? MINUTE, NOW(3) + INTERVAL ? SECOND, ?, ?,
                  ?, ?, ?, ?)`,
         [
           rideId, input.passengerId, user.full_name, user.phone, orderType, input.restaurantId ?? null, city,
           quote.origin.address.slice(0, 255), quote.origin.lat, quote.origin.lng,
+          originPoint.detail, originPoint.reference, originPoint.precision,
           quote.destination.address.slice(0, 255), quote.destination.lat, quote.destination.lng,
+          destinationPoint.detail, destinationPoint.reference, destinationPoint.precision,
           quote.distance, quote.duration ?? null, quote.totalFare, quote.normalFare, quote.multiplier,
           orderType === 'TAXI' ? validShadowMultiplier(quote.shadowMultiplier) : null, paymentMethod,
           quote.pricingSeal, quote.pricingVersion, quote.quoteId, packageInfo ? JSON.stringify(packageInfo) : null,

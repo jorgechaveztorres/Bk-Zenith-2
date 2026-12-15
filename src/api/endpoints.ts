@@ -4,7 +4,7 @@
  */
 import { api, apiUpload, saveSession, clearSession, getRefreshToken, updateSessionUser, fetchProtectedImageUrl } from './http';
 import type { ApiClientErrorGroup, ApiClientErrorDetail, ApiRideHistoryEntry,
-  ApiSession, ApiUser, AppRole, ApiRide, ApiQuote, ApiOffer, DeliveryDetails, Place,
+  ApiSession, ApiUser, AppRole, ApiRide, ApiQuote, ApiOffer, DeliveryDetails, Place, AddressDetailsPayload,
   ApiRestaurant, ApiMenuItem, ApiDriverApplication, ApiUserAccount, ApiChatThread, ApiLiveDriver, DriverReviewStatus,
   ApiDashboardSummary, ApiRideListItem, ApiAppSetting, ApiRestaurantAdmin, ApiWalletDebt, ApiBankMovement, ApiCustodyTipDriver, ApiAuditLog,
   ApiWallet, ApiWalletMovement, ApiTopup, TopupStatus, ApiDriverProfile, ApiRideHistoryPage,
@@ -117,9 +117,12 @@ const newIdempotencyKey = (): string =>
     : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
 export const RidesApi = {
-  request: async (quote: ApiQuote, paymentMethod: string, delivery?: DeliveryDetails, idempotencyKey = newIdempotencyKey(), isEntrepreneurDelivery?: boolean) => {
+  request: async (
+    quote: ApiQuote, paymentMethod: string, delivery?: DeliveryDetails, idempotencyKey = newIdempotencyKey(),
+    isEntrepreneurDelivery?: boolean, addressDetails?: AddressDetailsPayload,
+  ) => {
     const r = await api<{ ride: ApiRide; otpCode: string }>('POST', '/rides/request', {
-      quote, paymentMethod, delivery, idempotencyKey, isEntrepreneurDelivery,
+      quote, paymentMethod, delivery, idempotencyKey, isEntrepreneurDelivery, addressDetails,
     });
     return { ...r.ride, otpCode: r.otpCode };
   },
@@ -279,10 +282,11 @@ export const FoodApi = {
     paymentMethod: string,
     notes?: string,
     idempotencyKey = newIdempotencyKey(),
+    addressDetails?: AddressDetailsPayload,
   ) => {
     const r = await api<{ ride: ApiRide; otpCode: string; subtotal: number }>(
       'POST', `/restaurants/${encodeURIComponent(restaurantId)}/orders`,
-      { quote, items, paymentMethod, notes, idempotencyKey }
+      { quote, items, paymentMethod, notes, idempotencyKey, addressDetails }
     );
     return { ride: { ...r.ride, otpCode: r.otpCode }, subtotal: r.subtotal };
   },

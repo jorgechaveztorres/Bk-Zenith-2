@@ -37,6 +37,7 @@ router.post('/request', requireAppRole(['passenger', 'driver']), handle(async (r
     idempotencyKey: req.body?.idempotencyKey,
     delivery: req.body?.delivery,
     isEntrepreneurDelivery: req.body?.isEntrepreneurDelivery,
+    addressDetails: req.body?.addressDetails,
   });
   return { ride: r.ride, otpCode: r.otpCode, idempotent: r.idempotent };
 }, 201));

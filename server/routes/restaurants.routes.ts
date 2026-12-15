@@ -58,6 +58,8 @@ router.post('/:id/orders', handle(async (req) => {
     idempotencyKey: req.body?.idempotencyKey,
     orderType: 'FOOD',
     restaurantId,
+    // Solo la entrega: el recojo es el restaurante.
+    addressDetails: { destination: req.body?.addressDetails?.destination },
     food: {
       restaurantId,
       restaurantName: restaurant.name,

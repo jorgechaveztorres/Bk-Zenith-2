@@ -9,6 +9,7 @@ import { FoodApi, PricingApi } from '../../api/endpoints';
 import { errorMessage } from '../../api/http';
 import type { ApiMenuItem, ApiQuote, ApiRestaurant, ApiRide, Place } from '../../api/types';
 import AddressPicker from './AddressPicker';
+import { referenceProblem, pointPayload } from '../../utils/addressDetail';
 import { Card, PrimaryButton, ErrorText, Row, soles, PAYMENT_LABEL } from './ui';
 
 type Payment = 'cash' | 'yape' | 'plin';
@@ -72,8 +73,8 @@ export default function FoodOrder({ onOrdered }: { onOrdered: (ride: ApiRide) =>
     }));
   const subtotal = items.reduce((s: number, { item, quantity }) => s + (item?.price || 0) * quantity, 0);
 
-  // Cambiar algo del pedido invalida la cotización ya calculada.
-  useEffect(() => setQuote(null), [destination, cart]);
+  // Cambiar algo del pedido invalida la cotización ya calculada (escribir Mz/Lt o la referencia no).
+  useEffect(() => setQuote(null), [destination?.lat, destination?.lng, destination?.address, cart]);
 
   const getQuote = () => act(async () => {
     if (!selected) return;
@@ -91,10 +92,13 @@ export default function FoodOrder({ onOrdered }: { onOrdered: (ride: ApiRide) =>
       setQuote(null);
       throw new Error('El precio venció. Vuelve a calcularlo.');
     }
+    const refProblem = referenceProblem(destination, true, 'punto de entrega');
+    if (refProblem) throw new Error(refProblem);
     const { ride } = await FoodApi.order(
       selected.id, quote,
       items.map(({ menuItemId, quantity }) => ({ menuItemId, quantity })),
-      payment, notes.trim() || undefined,
+      payment, notes.trim() || undefined, undefined,
+      { destination: pointPayload(destination) },
     );
     onOrdered(ride);
   });
@@ -182,7 +186,7 @@ export default function FoodOrder({ onOrdered }: { onOrdered: (ride: ApiRide) =>
           ))}
           <Row label="Subtotal" value={soles(subtotal)} />
 
-          <AddressPicker label="¿A dónde lo llevamos?" value={destination} onChange={setDestination} allowGps />
+          <AddressPicker label="¿A dónde lo llevamos?" value={destination} onChange={setDestination} allowGps withDetails requireReference />
           <input
             className="w-full bg-surface-warm border border-outline-warm focus:border-primary rounded-zn-md px-3 py-2.5 text-sm outline-none text-on-surface-warm placeholder:text-muted-light"
             placeholder="Nota para el restaurante o el conductor (opcional)"

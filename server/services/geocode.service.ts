@@ -10,11 +10,17 @@
  */
 import { HttpError } from './http-error';
 import { reserveMapboxCall } from './mapbox-usage.service';
+import {
+  AddressPrecision, signPrecision, verifyPrecision,
+  precisionFromGoogle, precisionFromMapbox, precisionFromNominatim,
+} from './address-precision.service';
 
 export interface GeoResult {
   address: string;
   lat: number;
   lng: number;
+  /** Qué tan seguro es el punto (lo decide el servidor). Ver address-precision.service.ts. */
+  precision?: AddressPrecision;
 }
 
 /** Sugerencia de Google Places Autocomplete (New): sin coordenadas, se resuelven solo al elegirla. */
@@ -39,17 +45,20 @@ const FALLBACK_PREFIX = 'fb:';
 const GOOGLE_COOLDOWN_MS = 5 * 60 * 1000;
 let googleDownUntil = 0;
 
+// La precisión viaja sellada dentro del placeId: el cliente no puede subirla de APPROX a EXACT.
 const encodeFallback = (r: GeoResult): string =>
-  FALLBACK_PREFIX + Buffer.from(JSON.stringify({ a: r.address, lat: r.lat, lng: r.lng }), 'utf8').toString('base64url');
+  FALLBACK_PREFIX + Buffer.from(JSON.stringify({
+    a: r.address, lat: r.lat, lng: r.lng, p: signPrecision(r.precision ?? 'APPROX', r.lat, r.lng),
+  }), 'utf8').toString('base64url');
 
 const decodeFallback = (placeId: string): GeoResult => {
   try {
-    const raw = JSON.parse(Buffer.from(placeId.slice(FALLBACK_PREFIX.length), 'base64url').toString('utf8')) as { a?: unknown; lat?: unknown; lng?: unknown };
+    const raw = JSON.parse(Buffer.from(placeId.slice(FALLBACK_PREFIX.length), 'base64url').toString('utf8')) as { a?: unknown; lat?: unknown; lng?: unknown; p?: unknown };
     const lat = Number(raw.lat);
     const lng = Number(raw.lng);
     const address = typeof raw.a === 'string' ? raw.a.trim().slice(0, 255) : '';
     if (address && Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
-      return { address, lat, lng };
+      return { address, lat, lng, precision: verifyPrecision(raw.p, lat, lng) };
     }
   } catch {
     // cae al error de abajo
@@ -130,7 +139,7 @@ export const getPlaceDetails = async (rawPlaceId: unknown, rawSessionToken: unkn
   let res: Response;
   try {
     res = await fetch(`${PLACES_BASE}/places/${encodeURIComponent(placeId)}?${new URLSearchParams({ sessionToken, languageCode: 'es' })}`, {
-      headers: { 'X-Goog-Api-Key': GOOGLE_PLACES_KEY, 'X-Goog-FieldMask': 'formattedAddress,location' },
+      headers: { 'X-Goog-Api-Key': GOOGLE_PLACES_KEY, 'X-Goog-FieldMask': 'formattedAddress,location,addressComponents,types' },
       signal: AbortSignal.timeout(8000),
     });
   } catch {
@@ -138,9 +147,13 @@ export const getPlaceDetails = async (rawPlaceId: unknown, rawSessionToken: unkn
   }
   if (!res.ok) throw new HttpError(502, 'El buscador de direcciones no responde. Intenta de nuevo.');
 
+  // addressComponents y types están en el mismo nivel de cobro (Place Details Essentials) que
+  // formattedAddress y location: pedirlos no sube el costo de la consulta.
   interface DetailsResponse {
     formattedAddress?: string;
     location?: { latitude?: number; longitude?: number };
+    addressComponents?: unknown;
+    types?: unknown;
   }
   const data = (await res.json().catch(() => null)) as DetailsResponse | null;
   const lat = Number(data?.location?.latitude);
@@ -148,7 +161,12 @@ export const getPlaceDetails = async (rawPlaceId: unknown, rawSessionToken: unkn
   if (!data?.formattedAddress || !Number.isFinite(lat) || !Number.isFinite(lng)) {
     throw new HttpError(502, 'No se pudo ubicar esa dirección. Intenta de nuevo.');
   }
-  return { address: data.formattedAddress.slice(0, 255), lat, lng };
+  return {
+    address: data.formattedAddress.slice(0, 255),
+    lat,
+    lng,
+    precision: precisionFromGoogle(data.types, data.addressComponents),
+  };
 };
 
 /** Geocoding v6 — solo lo usa reverseGeocode() (tocar el mapa). No tocar. */
@@ -239,6 +257,8 @@ interface MapboxFeature {
     name?: string;
     place_formatted?: string;
     full_address?: string;
+    feature_type?: string;
+    context?: { address?: { address_number?: string } };
     coordinates: { longitude: number; latitude: number };
   };
 }
@@ -279,6 +299,7 @@ const toResult = (f: MapboxFeature): GeoResult => ({
   address: shortAddress(f),
   lat: f.properties.coordinates.latitude,
   lng: f.properties.coordinates.longitude,
+  precision: precisionFromMapbox(f.properties.feature_type, f.properties.context?.address?.address_number),
 });
 
 // ---------------------------------------------------------------- Respaldo: Nominatim/OpenStreetMap
@@ -294,6 +315,9 @@ interface NominatimItem {
   display_name: string;
   lat: string;
   lon: string;
+  category?: string;
+  type?: string;
+  address?: { house_number?: string };
 }
 
 const searchNominatim = async (q: string): Promise<GeoResult[]> => {
@@ -302,7 +326,7 @@ const searchNominatim = async (q: string): Promise<GeoResult[]> => {
   lastNominatimCall = Date.now();
 
   const url = `${NOMINATIM_BASE}/search?${new URLSearchParams({
-    q, format: 'jsonv2', countrycodes: 'pe', limit: '6',
+    q, format: 'jsonv2', countrycodes: 'pe', limit: '6', addressdetails: '1',
   })}`;
   let res: Response;
   try {
@@ -314,7 +338,12 @@ const searchNominatim = async (q: string): Promise<GeoResult[]> => {
   const data = (await res.json().catch(() => null)) as NominatimItem[] | null;
   if (!Array.isArray(data)) return [];
   return data
-    .map((it) => ({ address: String(it.display_name || '').slice(0, 255), lat: Number(it.lat), lng: Number(it.lon) }))
+    .map((it) => ({
+      address: String(it.display_name || '').slice(0, 255),
+      lat: Number(it.lat),
+      lng: Number(it.lon),
+      precision: precisionFromNominatim(it.category, it.type, it.address?.house_number),
+    }))
     .filter((r) => r.address && Number.isFinite(r.lat) && Number.isFinite(r.lng));
 };
 
@@ -359,8 +388,17 @@ export const reverseGeocode = async (rawLat: unknown, rawLng: unknown): Promise<
   const [hit] = await cached(key, async () => {
     const data = (await callGeocoding('/reverse', { longitude: String(lng), latitude: String(lat), limit: '1' })) as MapboxFeatureCollection;
     const feature = data?.features?.[0];
-    if (!feature) return [{ address: `Punto en el mapa (${lat.toFixed(5)}, ${lng.toFixed(5)})`, lat, lng }];
-    return [{ ...toResult(feature), lat, lng }];
+    if (!feature) return [{ address: `Punto en el mapa (${lat.toFixed(5)}, ${lng.toFixed(5)})`, lat, lng, precision: 'MANUAL' as const }];
+    return [{ ...toResult(feature), lat, lng, precision: 'MANUAL' as const }];
   });
   return hit;
+};
+
+/**
+ * Agrega el sello de precisión a un resultado antes de mandarlo al cliente.
+ * Sin precisión conocida -> APPROX (dudoso), nunca EXACT por defecto.
+ */
+export const withPrecisionToken = <T extends GeoResult>(r: T): T & { precision: AddressPrecision; precisionToken: string } => {
+  const precision = r.precision ?? 'APPROX';
+  return { ...r, precision, precisionToken: signPrecision(precision, r.lat, r.lng) };
 };

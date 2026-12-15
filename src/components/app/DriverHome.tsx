@@ -10,7 +10,7 @@ import { errorMessage } from '../../api/http';
 import { useRealtime, useRealtimeConnected, usePolling } from '../../api/hooks';
 import { currentFix, watchFix, navUrl, distanceMeters, Fix } from '../../api/gps';
 import { speak } from '../../api/voice';
-import { ACTIVE_RIDE_STATUSES, ApiOffer, ApiRide, ApiUser, ApiDrivingRoute } from '../../api/types';
+import { ACTIVE_RIDE_STATUSES, ApiOffer, ApiRide, ApiUser, ApiDrivingRoute, RidePlace } from '../../api/types';
 import { Card, PrimaryButton, GhostButton, ErrorText, Row, PlaceLine, soles, STATUS_LABEL, PAYMENT_LABEL, Avatar, askCancelReason } from './ui';
 import ZenithMap from './ZenithMap';
 import RideChatSos from './RideChatSos';
@@ -368,8 +368,8 @@ export default function DriverHome({ user }: { user: ApiUser }) {
         {conn}
         <Card>
           <p className="text-xs uppercase font-semibold text-primary tracking-wide">{STATUS_LABEL[ride.status]}</p>
-          <PlaceLine tag="Recojo" address={ride.origin.address} />
-          <PlaceLine tag="Entrega" address={ride.destination.address} />
+          <PlaceLine tag="Recojo" address={withDetail(ride.origin)} />
+          <PlaceLine tag="Entrega" address={withDetail(ride.destination)} />
           <Row label="Cobrar" value={`${soles(ride.price)} · ${PAYMENT_LABEL[ride.paymentMethod] || ride.paymentMethod}`} />
           {ride.passengerName && (
             <Row label="Cliente" value={<span className="inline-flex items-center gap-2"><Avatar name={ride.passengerName} size={24} />{ride.passengerName}</span>} />
@@ -384,6 +384,12 @@ export default function DriverHome({ user }: { user: ApiUser }) {
             />
           )}
           {ride.delivery?.notes && <Row label="Nota" value={ride.delivery.notes} />}
+
+          <HowToArrive
+            point={target}
+            kind={ride.status === 'IN_PROGRESS' ? 'Entrega' : 'Recojo'}
+            lastStep={route?.steps.length ? route.steps[route.steps.length - 1].instruction : null}
+          />
 
           <ZenithMap
             driver={driverPos ? { lat: driverPos.lat, lng: driverPos.lng } : null}
@@ -536,6 +542,31 @@ export default function DriverHome({ user }: { user: ApiUser }) {
             <PrimaryButton busy={busy} onClick={accept}><MapPin size={14} /> Aceptar</PrimaryButton>
           </div>
         </Card>
+      )}
+    </div>
+  );
+}
+
+/** "Urb. Los Pinos, Trujillo · Mz B Lt 12" */
+const withDetail = (p: RidePlace): string => (p.detail ? `${p.address} · ${p.detail}` : p.address);
+
+/**
+ * Cómo llegar a la puerta, además del pin: Mz/Lt, referencia del cliente y el último tramo de la ruta.
+ * Solo aparece si hay algo que decir; el pin y los botones de Google Maps/Waze siguen igual.
+ */
+function HowToArrive({ point, kind, lastStep }: { point: RidePlace; kind: 'Recojo' | 'Entrega'; lastStep: string | null }) {
+  const unsure = point.precision === 'APPROX' || point.precision === 'MANUAL';
+  if (!point.detail && !point.reference && !unsure) return null;
+  return (
+    <div className="bg-surface-warm border border-primary/40 rounded-zn-md px-3 py-2 space-y-1">
+      <p className="text-[10px] uppercase font-black text-primary tracking-widest">Cómo llegar · {kind}</p>
+      {point.detail && <p className="text-sm font-semibold text-on-surface-warm">{point.detail}</p>}
+      {point.reference && <p className="text-sm text-on-surface-warm">{point.reference}</p>}
+      {lastStep && <p className="text-xs text-muted-light">Último tramo: {lastStep}</p>}
+      {unsure && (
+        <p className="text-xs text-muted-light">
+          {point.precision === 'MANUAL' ? 'El cliente marcó este punto en el mapa: guíate por la referencia.' : 'Dirección sin número exacto: guíate por la referencia.'}
+        </p>
       )}
     </div>
   );
